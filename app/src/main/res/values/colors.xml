@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- PulseFlow Minimalist Home Screen Widget (Light Expressive Lavender) -->
+    <color name="widget_surface">#FCF9FF</color>
+    <color name="widget_on_surface">#1B142E</color>
+    <color name="widget_on_surface_variant">#534A6E</color>
+    <color name="widget_button_bg">#6B35D6</color>
+    <color name="widget_button_fg">#FFFFFF</color>
+    <color name="widget_peak_bg">#D2F5DF</color>
+    <color name="widget_peak_fg">#063719</color>
+    <color name="widget_stable_bg">#D8E6FF</color>
+    <color name="widget_stable_fg">#0D256C</color>
+    <color name="widget_low_bg">#FEEAC2</color>
+    <color name="widget_low_fg">#5B2302</color>
+</resources>

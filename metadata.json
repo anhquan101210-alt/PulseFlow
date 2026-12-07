@@ -1,0 +1,6 @@
+{
+  "name": "PulseFlow",
+  "description": "Ứng dụng quản lý năng suất ưu tiên ngoại tuyến, sắp xếp công việc theo nhịp năng lượng và tải nhận thức.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

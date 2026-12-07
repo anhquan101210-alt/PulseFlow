@@ -1,0 +1,66 @@
+<resources>
+    <string name="app_name">PulseFlow</string>
+
+    <!-- Bottom navigation tabs -->
+    <string name="nav_today">Hôm nay</string>
+    <string name="nav_inbox">Hộp thư công việc</string>
+    <string name="nav_insights">Phân tích</string>
+
+    <!-- Energy levels -->
+    <string name="energy_peak">Sung sức</string>
+    <string name="energy_peak_desc">Tư duy sâu</string>
+    <string name="energy_stable">Ổn định</string>
+    <string name="energy_stable_desc">Xử lý vừa</string>
+    <string name="energy_low">Thư giãn / Nhẹ</string>
+    <string name="energy_low_desc">Việc nhẹ / Nghỉ</string>
+
+    <!-- Quick check-in -->
+    <string name="checkin_title">Check-in năng lượng</string>
+    <string name="checkin_tired">Uể oải</string>
+    <string name="checkin_normal">Bình thường</string>
+    <string name="checkin_energized">Sung sức</string>
+
+    <!-- Screen headers & empty states -->
+    <string name="today_header">Hôm nay</string>
+    <string name="today_empty_title">Chưa có việc khớp nhịp lúc này</string>
+    <string name="today_empty_body">Chạm "+ Thêm việc" hoặc vào Hộp thư công việc để PulseFlow gợi ý việc hợp sức hiện tại.</string>
+
+    <string name="inbox_header">Hộp thư công việc</string>
+    <string name="inbox_subtitle">Phân loại theo mức tập trung</string>
+    <string name="inbox_add_fab">Thêm việc</string>
+    <string name="inbox_empty_title">Hộp thư công việc đang trống</string>
+    <string name="inbox_empty_body">Nhấn \"Thêm việc\" để lưu công việc theo mức tập trung (Tư duy sâu, Xử lý vừa, Công việc nhẹ), độ quan trọng, deadline và nhắc nhở ngoại tuyến.</string>
+
+    <string name="insights_header">Phân tích</string>
+    <string name="insights_subtitle">Theo dõi nhịp &amp; thói quen trên máy</string>
+    <string name="insights_stage_learning">Đang học nhịp của bạn</string>
+    <string name="insights_stage_preliminary">Xu hướng bước đầu</string>
+    <string name="insights_stage_personalized">Đề xuất cá nhân hóa</string>
+
+    <!-- Local notifications & permissions -->
+    <string name="notification_channel_name">Nhắc nhở công việc PulseFlow</string>
+    <string name="notification_channel_desc">Thông báo ngoại tuyến nhắc bạn thực hiện công việc đúng hạn hoặc đúng nhịp năng lượng.</string>
+    <string name="notification_permission_title">Cho phép thông báo nhắc việc</string>
+    <string name="notification_permission_desc">PulseFlow nhắc nhở hoàn toàn cục bộ trên máy, không cần Internet. Hãy cấp quyền thông báo để nhận lời nhắc đúng giờ.</string>
+    <string name="notification_permission_grant">Cho phép thông báo</string>
+    <string name="notification_permission_settings">Mở cài đặt</string>
+
+    <!-- Task editor & confirmation -->
+    <string name="task_editor_create_title">Thêm nhiệm vụ mới</string>
+    <string name="task_editor_edit_title">Chỉnh sửa nhiệm vụ</string>
+    <string name="task_delete_confirm_title">Xóa nhiệm vụ này?</string>
+    <string name="task_delete_confirm_action">Xóa</string>
+    <string name="task_delete_cancel_action">Giữ lại</string>
+
+    <string name="cd_settings_setup">Chỉnh nhịp ngày</string>
+    <string name="cd_energy_icon">Biểu tượng mức năng lượng</string>
+
+    <!-- Home screen widget -->
+    <string name="widget_description">Hiển thị mức năng lượng hiện tại, 1 việc hợp lúc này và nút mở nhanh phiên tập trung.</string>
+    <string name="widget_default_energy">Ổn định</string>
+    <string name="widget_default_time">09:00</string>
+    <string name="widget_empty_title">Chưa có việc đang chờ</string>
+    <string name="widget_empty_meta">Chạm Check-in để cập nhật nhịp</string>
+    <string name="widget_action_checkin">Check-in</string>
+    <string name="widget_action_open_session">Mở phiên</string>
+</resources>
