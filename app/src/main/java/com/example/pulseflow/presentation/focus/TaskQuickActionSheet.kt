@@ -36,15 +36,13 @@ import com.example.pulseflow.presentation.design.ExpressiveShapeMedallion
 import com.example.pulseflow.presentation.design.ExpressiveShapes
 import com.example.pulseflow.presentation.design.SemanticLabelBadge
 import com.example.pulseflow.presentation.design.cognitiveLoadStyle
-import com.example.pulseflow.presentation.design.liquidGlassRim
-import com.example.pulseflow.presentation.design.liquidGlassTopEdge
 import com.example.pulseflow.presentation.design.pulseRecoveryAction
 import com.example.pulseflow.presentation.design.pulseSubtleSecondaryAction
 import com.example.pulseflow.presentation.design.rememberPulseInteractionSource
 import com.example.ui.theme.LocalPulseFlowDensityMetrics
 import com.example.ui.theme.LocalPulseFlowReduceMotion
 import com.example.ui.theme.LocalPulseFlowSemanticColors
-import com.example.ui.theme.LocalPulseFlowSurfaceTokens
+import com.example.ui.theme.PulseExpressiveShapeTokens
 import com.pulseflow.core.model.Task
 import kotlinx.coroutines.launch
 
@@ -63,7 +61,6 @@ fun TaskQuickActionSheet(
   val semantic = LocalPulseFlowSemanticColors.current
   val reduceMotion = LocalPulseFlowReduceMotion.current
   val density = LocalPulseFlowDensityMetrics.current
-  val surfaceTokens = LocalPulseFlowSurfaceTokens.current
 
   fun hideAndRun(action: () -> Unit) {
     if (reduceMotion) {
@@ -80,17 +77,12 @@ fun TaskQuickActionSheet(
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
-    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    containerColor = surfaceTokens.sheetContainerColor,
+    shape = PulseExpressiveShapeTokens.BottomSheetTop,
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .liquidGlassTopEdge(
-          surfaceTokens = surfaceTokens,
-          reduceMotion = reduceMotion,
-          rimColor = surfaceTokens.sheetRimTopColor,
-        )
         .padding(horizontal = if (density.isCompact) 20.dp else 24.dp)
         .padding(bottom = if (density.isCompact) 20.dp else 28.dp),
       verticalArrangement = Arrangement.spacedBy(density.cardInnerSpacing),
@@ -102,17 +94,9 @@ fun TaskQuickActionSheet(
       )
 
       Surface(
-        modifier = Modifier
-          .fillMaxWidth()
-          .liquidGlassRim(
-            shape = MaterialTheme.shapes.large,
-            surfaceTokens = surfaceTokens,
-            reduceMotion = reduceMotion,
-          ),
+        modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color =
-          if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-          else MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainer,
       ) {
         Column(
           modifier = Modifier.padding(density.cardPadding),

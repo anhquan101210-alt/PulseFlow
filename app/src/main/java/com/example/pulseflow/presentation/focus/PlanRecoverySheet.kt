@@ -51,14 +51,12 @@ import com.example.pulseflow.presentation.design.PulseMotion
 import com.example.pulseflow.presentation.design.SemanticLabelBadge
 import com.example.pulseflow.presentation.design.cognitiveLoadStyle
 import com.example.pulseflow.presentation.design.formatSlotTime
-import com.example.pulseflow.presentation.design.liquidGlassRim
-import com.example.pulseflow.presentation.design.liquidGlassTopEdge
 import com.example.pulseflow.presentation.design.pulseRecoveryAction
 import com.example.pulseflow.presentation.design.pulseSubtleSecondaryAction
 import com.example.pulseflow.presentation.design.rememberPulseInteractionSource
 import com.example.ui.theme.LocalPulseFlowDensityMetrics
 import com.example.ui.theme.LocalPulseFlowReduceMotion
-import com.example.ui.theme.LocalPulseFlowSurfaceTokens
+import com.example.ui.theme.PulseExpressiveShapeTokens
 import com.pulseflow.core.model.RecoveryOptionType
 import com.pulseflow.core.model.RecoverySuggestion
 import com.pulseflow.core.model.TaskItem
@@ -75,7 +73,6 @@ fun PlanRecoverySheet(
   val haptics = LocalHapticFeedback.current
   val reduceMotion = LocalPulseFlowReduceMotion.current
   val density = LocalPulseFlowDensityMetrics.current
-  val surfaceTokens = LocalPulseFlowSurfaceTokens.current
   val coroutineScope = rememberCoroutineScope()
 
   fun smoothDismiss() {
@@ -91,17 +88,12 @@ fun PlanRecoverySheet(
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
-    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    containerColor = surfaceTokens.sheetContainerColor,
+    shape = PulseExpressiveShapeTokens.BottomSheetTop,
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .liquidGlassTopEdge(
-          surfaceTokens = surfaceTokens,
-          reduceMotion = reduceMotion,
-          rimColor = surfaceTokens.sheetRimTopColor,
-        )
         .verticalScroll(rememberScrollState())
         .animateContentSize(PulseMotion.settleSpatialSpring(reduceMotion = reduceMotion))
         .padding(horizontal = if (density.isCompact) 20.dp else 24.dp)
@@ -147,17 +139,9 @@ fun PlanRecoverySheet(
       ) { isEmpty ->
         if (isEmpty) {
           Surface(
-            modifier = Modifier
-              .fillMaxWidth()
-              .liquidGlassRim(
-                shape = MaterialTheme.shapes.large,
-                surfaceTokens = surfaceTokens,
-                reduceMotion = reduceMotion,
-              ),
+            modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
-            color =
-              if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-              else MaterialTheme.colorScheme.surfaceContainer,
+            color = MaterialTheme.colorScheme.surfaceContainer,
           ) {
             Column(
               modifier = Modifier.padding(density.cardPadding),
@@ -183,17 +167,9 @@ fun PlanRecoverySheet(
             candidates.forEach { candidate ->
               key(candidate.task.id) {
                 Surface(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .liquidGlassRim(
-                      shape = MaterialTheme.shapes.large,
-                      surfaceTokens = surfaceTokens,
-                      reduceMotion = reduceMotion,
-                    ),
+                  modifier = Modifier.fillMaxWidth(),
                   shape = MaterialTheme.shapes.large,
-                  color =
-                    if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-                    else MaterialTheme.colorScheme.surfaceContainer,
+                  color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                   Column(
                     modifier = Modifier

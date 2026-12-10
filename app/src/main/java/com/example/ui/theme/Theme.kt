@@ -15,7 +15,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -24,7 +23,6 @@ import androidx.core.view.WindowCompat
 import com.example.pulseflow.data.AccentPalettePreference
 import com.example.pulseflow.data.AppearancePreferences
 import com.example.pulseflow.data.DisplayDensityPreference
-import com.example.pulseflow.data.SurfaceStylePreference
 import com.example.pulseflow.data.ThemeModePreference
 
 @androidx.compose.runtime.Immutable
@@ -71,148 +69,11 @@ data class PulseDensityMetrics(
   }
 }
 
-@androidx.compose.runtime.Immutable
-data class PulseSurfaceTokens(
-  val isLiquidGlass: Boolean,
-  val useAmbientBackdrop: Boolean,
-  val navBarBaseColor: Color,
-  val navBarHighlightColor: Color,
-  val navBarBorderTopColor: Color,
-  val navPillContainerColor: Color,
-  val sheetContainerColor: Color,
-  val sheetRimTopColor: Color,
-  val cardSurfaceColor: Color,
-  val elevatedCardColor: Color,
-  val fabContainerColor: Color,
-  val fabRimTopColor: Color,
-  val dialogContainerColor: Color,
-  val backdropGlowPrimary: Color,
-  val backdropGlowTertiary: Color,
-  val specularRimHighlight: Color,
-  val specularRimShadow: Color,
-) {
-  companion object {
-    val DefaultLight: PulseSurfaceTokens by lazy {
-      from(
-        surfaceStyle = SurfaceStylePreference.DEFAULT,
-        colorScheme = PulseLightColorScheme,
-        darkTheme = false,
-        reduceMotion = false,
-      )
-    }
-
-    fun from(
-      surfaceStyle: SurfaceStylePreference,
-      colorScheme: ColorScheme,
-      darkTheme: Boolean,
-      reduceMotion: Boolean,
-    ): PulseSurfaceTokens {
-      if (surfaceStyle != SurfaceStylePreference.LIQUID_GLASS) {
-        return PulseSurfaceTokens(
-          isLiquidGlass = false,
-          useAmbientBackdrop = false,
-          navBarBaseColor = colorScheme.surfaceContainer,
-          navBarHighlightColor = Color.Transparent,
-          navBarBorderTopColor = Color.Transparent,
-          navPillContainerColor = colorScheme.secondaryContainer,
-          sheetContainerColor = colorScheme.surfaceContainerLow,
-          sheetRimTopColor = Color.Transparent,
-          cardSurfaceColor = colorScheme.surfaceContainerLow,
-          elevatedCardColor = colorScheme.surfaceContainer,
-          fabContainerColor = colorScheme.primary,
-          fabRimTopColor = Color.Transparent,
-          dialogContainerColor = colorScheme.surfaceContainerHigh,
-          backdropGlowPrimary = Color.Transparent,
-          backdropGlowTertiary = Color.Transparent,
-          specularRimHighlight = Color.Transparent,
-          specularRimShadow = Color.Transparent,
-        )
-      }
-
-      return if (!darkTheme) {
-        val frostAlpha = if (reduceMotion) 0.93f else 0.78f
-        val navAlpha = if (reduceMotion) 0.94f else 0.80f
-        PulseSurfaceTokens(
-          isLiquidGlass = true,
-          useAmbientBackdrop = !reduceMotion,
-          navBarBaseColor =
-            lerp(colorScheme.surfaceContainerLowest, colorScheme.primaryContainer, 0.14f)
-              .copy(alpha = navAlpha),
-          navBarHighlightColor = Color.White.copy(alpha = if (reduceMotion) 0.24f else 0.48f),
-          navBarBorderTopColor = Color.White.copy(alpha = if (reduceMotion) 0.42f else 0.76f),
-          navPillContainerColor =
-            lerp(colorScheme.secondaryContainer, Color.White, 0.24f)
-              .copy(alpha = if (reduceMotion) 0.92f else 0.76f),
-          sheetContainerColor =
-            lerp(colorScheme.surfaceContainerLowest, colorScheme.primaryContainer, 0.10f)
-              .copy(alpha = if (reduceMotion) 0.95f else 0.89f),
-          sheetRimTopColor = Color.White.copy(alpha = if (reduceMotion) 0.44f else 0.82f),
-          cardSurfaceColor =
-            lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.10f)
-              .copy(alpha = frostAlpha),
-          elevatedCardColor =
-            lerp(colorScheme.surfaceContainer, Color.White, 0.26f)
-              .copy(alpha = if (reduceMotion) 0.92f else 0.74f),
-          fabContainerColor =
-            lerp(colorScheme.primary, colorScheme.primaryContainer, 0.16f)
-              .copy(alpha = if (reduceMotion) 0.96f else 0.88f),
-          fabRimTopColor = Color.White.copy(alpha = if (reduceMotion) 0.36f else 0.72f),
-          dialogContainerColor =
-            lerp(colorScheme.surfaceContainerLowest, colorScheme.primaryContainer, 0.12f)
-              .copy(alpha = if (reduceMotion) 0.96f else 0.91f),
-          backdropGlowPrimary = colorScheme.primary.copy(alpha = 0.11f),
-          backdropGlowTertiary = colorScheme.tertiary.copy(alpha = 0.08f),
-          specularRimHighlight = Color.White.copy(alpha = if (reduceMotion) 0.40f else 0.78f),
-          specularRimShadow = colorScheme.outlineVariant.copy(alpha = if (reduceMotion) 0.42f else 0.34f),
-        )
-      } else {
-        val frostAlpha = if (reduceMotion) 0.93f else 0.74f
-        val navAlpha = if (reduceMotion) 0.94f else 0.78f
-        PulseSurfaceTokens(
-          isLiquidGlass = true,
-          useAmbientBackdrop = !reduceMotion,
-          navBarBaseColor =
-            lerp(colorScheme.surfaceContainer, colorScheme.primaryContainer, 0.18f)
-              .copy(alpha = navAlpha),
-          navBarHighlightColor = colorScheme.primary.copy(alpha = if (reduceMotion) 0.06f else 0.14f),
-          navBarBorderTopColor = Color.White.copy(alpha = if (reduceMotion) 0.14f else 0.24f),
-          navPillContainerColor =
-            lerp(colorScheme.secondaryContainer, colorScheme.primary, 0.20f)
-              .copy(alpha = if (reduceMotion) 0.90f else 0.72f),
-          sheetContainerColor =
-            lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.14f)
-              .copy(alpha = if (reduceMotion) 0.96f else 0.89f),
-          sheetRimTopColor = Color.White.copy(alpha = if (reduceMotion) 0.16f else 0.28f),
-          cardSurfaceColor =
-            lerp(colorScheme.surfaceContainerLow, colorScheme.primaryContainer, 0.16f)
-              .copy(alpha = frostAlpha),
-          elevatedCardColor =
-            lerp(colorScheme.surfaceContainerHigh, colorScheme.primaryContainer, 0.18f)
-              .copy(alpha = if (reduceMotion) 0.92f else 0.72f),
-          fabContainerColor =
-            lerp(colorScheme.primary, colorScheme.primaryContainer, 0.12f)
-              .copy(alpha = if (reduceMotion) 0.96f else 0.86f),
-          fabRimTopColor = Color.White.copy(alpha = if (reduceMotion) 0.20f else 0.42f),
-          dialogContainerColor =
-            lerp(colorScheme.surfaceContainerHigh, colorScheme.primaryContainer, 0.15f)
-              .copy(alpha = if (reduceMotion) 0.96f else 0.91f),
-          backdropGlowPrimary = colorScheme.primary.copy(alpha = 0.15f),
-          backdropGlowTertiary = colorScheme.tertiary.copy(alpha = 0.11f),
-          specularRimHighlight = Color.White.copy(alpha = if (reduceMotion) 0.16f else 0.28f),
-          specularRimShadow = colorScheme.outlineVariant.copy(alpha = if (reduceMotion) 0.42f else 0.30f),
-        )
-      }
-    }
-  }
-}
-
 val LocalPulseFlowDisplayDensity = staticCompositionLocalOf { DisplayDensityPreference.COMFORTABLE }
 val LocalPulseFlowDensityMetrics = staticCompositionLocalOf { PulseDensityMetrics.Comfortable }
-val LocalPulseFlowSurfaceStyle = staticCompositionLocalOf { SurfaceStylePreference.DEFAULT }
-val LocalPulseFlowSurfaceTokens = staticCompositionLocalOf { PulseSurfaceTokens.DefaultLight }
 val LocalPulseFlowReduceMotion = staticCompositionLocalOf { false }
 
-private val PulseDarkColorScheme =
+internal val PulseDarkColorScheme =
   darkColorScheme(
     primary = PulsePurpleDark,
     onPrimary = PulseDeepNavy,
@@ -252,7 +113,7 @@ private val PulseDarkColorScheme =
     scrim = DarkScrim,
   )
 
-private val PulseLightColorScheme =
+internal val PulseLightColorScheme =
   lightColorScheme(
     primary = PulsePurple,
     onPrimary = Color.White,
@@ -292,7 +153,7 @@ private val PulseLightColorScheme =
     scrim = LightScrim,
   )
 
-private val CalmTealLightColorScheme =
+internal val CalmTealLightColorScheme =
   lightColorScheme(
     primary = CalmTealPrimaryLight,
     onPrimary = Color.White,
@@ -332,7 +193,7 @@ private val CalmTealLightColorScheme =
     scrim = LightScrim,
   )
 
-private val CalmTealDarkColorScheme =
+internal val CalmTealDarkColorScheme =
   darkColorScheme(
     primary = CalmTealPrimaryDark,
     onPrimary = CalmTealOnPrimaryDark,
@@ -372,7 +233,7 @@ private val CalmTealDarkColorScheme =
     scrim = DarkScrim,
   )
 
-private val WarmAmberLightColorScheme =
+internal val WarmAmberLightColorScheme =
   lightColorScheme(
     primary = WarmAmberPrimaryLight,
     onPrimary = Color.White,
@@ -412,7 +273,7 @@ private val WarmAmberLightColorScheme =
     scrim = LightScrim,
   )
 
-private val WarmAmberDarkColorScheme =
+internal val WarmAmberDarkColorScheme =
   darkColorScheme(
     primary = WarmAmberPrimaryDark,
     onPrimary = WarmAmberOnPrimaryDark,
@@ -496,16 +357,6 @@ fun PulseFlowTheme(
       PulseDensityMetrics.forPreference(appearance.displayDensity)
     }
 
-  val surfaceTokens =
-    remember(appearance.surfaceStyle, colorScheme, darkTheme, appearance.reduceMotion) {
-      PulseSurfaceTokens.from(
-        surfaceStyle = appearance.surfaceStyle,
-        colorScheme = colorScheme,
-        darkTheme = darkTheme,
-        reduceMotion = appearance.reduceMotion,
-      )
-    }
-
   if (!view.isInEditMode) {
     SideEffect {
       val window = (view.context as? Activity)?.window ?: return@SideEffect
@@ -519,14 +370,12 @@ fun PulseFlowTheme(
     LocalPulseFlowSemanticColors provides semanticColors,
     LocalPulseFlowDisplayDensity provides appearance.displayDensity,
     LocalPulseFlowDensityMetrics provides densityMetrics,
-    LocalPulseFlowSurfaceStyle provides appearance.surfaceStyle,
-    LocalPulseFlowSurfaceTokens provides surfaceTokens,
     LocalPulseFlowReduceMotion provides appearance.reduceMotion,
   ) {
     MaterialTheme(
       colorScheme = colorScheme,
-      typography = PulseFlowTypography,
-      shapes = PulseFlowShapes,
+      typography = PulseExpressiveTypography,
+      shapes = PulseExpressiveShapes,
       content = content,
     )
   }

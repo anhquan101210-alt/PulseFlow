@@ -1,6 +1,8 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -9,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +76,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onPlaced
@@ -92,11 +97,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pulseflow.data.AccentPalettePreference
 import com.example.pulseflow.data.DisplayDensityPreference
-import com.example.pulseflow.data.SurfaceStylePreference
 import com.example.pulseflow.data.TaskRepository
 import com.example.pulseflow.data.ThemeModePreference
 import com.example.pulseflow.data.UserPreferencesRepository
 import com.example.pulseflow.data.local.PulseFlowDatabase
+import com.example.pulseflow.data.reminder.FocusTimerNotificationHelper
+import com.example.pulseflow.data.reminder.PulseFocusTileService
 import com.example.pulseflow.data.reminder.TaskNotificationHelper
 import com.example.pulseflow.data.reminder.TaskReminderScheduler
 import com.example.pulseflow.data.time.AndroidTimeProvider
@@ -121,6 +127,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -129,10 +137,8 @@ import com.pulseflow.core.model.BiologicalSex
 import com.pulseflow.core.model.CheckInFeeling
 import com.pulseflow.core.model.Chronotype
 import com.pulseflow.core.model.CognitiveLoad
-import com.pulseflow.core.model.FocusTimerMode
 import com.pulseflow.core.model.RecoverySuggestion
 import com.pulseflow.core.model.ReminderOffsetType
-import com.pulseflow.core.model.SessionOutcome
 import com.pulseflow.core.model.Task
 import com.pulseflow.core.model.TaskFilter
 import com.pulseflow.core.model.TaskItem
@@ -168,8 +174,10 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     TaskNotificationHelper.ensureChannel(applicationContext)
+    FocusTimerNotificationHelper.ensureLiveChannel(applicationContext)
     handleWidgetIntent(intent)
     enableEdgeToEdge()
+    WindowCompat.setDecorFitsSystemWindows(window, false)
     setContent {
       LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshSystemTime()
@@ -187,8 +195,9 @@ class MainActivity : ComponentActivity() {
           onSelectThemeMode = viewModel::setThemeMode,
           onSelectAccentPalette = viewModel::setAccentPalette,
           onSelectDisplayDensity = viewModel::setDisplayDensity,
-          onSelectSurfaceStyle = viewModel::setSurfaceStyle,
           onToggleReduceMotion = viewModel::setReduceMotion,
+          onToggleFocusCompletionAlerts = viewModel::setFocusCompletionAlertsEnabled,
+          onToggleAutoDndDuringFocus = viewModel::setAutoDndDuringFocus,
           onSaveRhythmProfile = viewModel::saveRhythmPersonalization,
           onSkipDefaults = viewModel::skipWithDefaults,
           onResetLearnedRhythm = viewModel::resetLearnedRhythm,
@@ -212,15 +221,10 @@ class MainActivity : ComponentActivity() {
           onDismissDelete = viewModel::dismissDeleteTask,
           onConfirmDelete = viewModel::confirmDeleteTask,
           onStartFocus = viewModel::startFocusSession,
+          onMarkFocusNotificationPermissionPrompted = viewModel::markFocusNotificationPermissionPrompted,
           onResumeInterruptedFocus = viewModel::resumeInterruptedFocusSession,
           onCompleteInterruptedFocus = viewModel::completeInterruptedFocusSession,
           onDiscardInterruptedFocus = viewModel::discardInterruptedFocusSession,
-          onSelectFocusTimerMode = viewModel::selectFocusTimerMode,
-          onSelectFocusDuration = viewModel::selectFocusDuration,
-          onTogglePauseFocus = viewModel::togglePauseFocusSession,
-          onFinishFocusEarly = viewModel::finishFocusSessionEarly,
-          onSubmitFocusOutcome = viewModel::submitFocusOutcome,
-          onDismissFocus = viewModel::dismissFocusSession,
           onLowerLoadToday = viewModel::openLowerLoadToday,
           onRecoverMissed = viewModel::openRecoveryForTask,
           onApplyRecovery = viewModel::applyRecoverySuggestion,
@@ -236,6 +240,7 @@ class MainActivity : ComponentActivity() {
           onDismissBackupError = viewModel::dismissBackupError,
           onClearBackupFeedback = viewModel::clearBackupFeedback,
         )
+        FocusSessionSheetHost(viewModel = viewModel)
       }
     }
   }
@@ -248,15 +253,37 @@ class MainActivity : ComponentActivity() {
 
   private fun handleWidgetIntent(intent: Intent?) {
     if (intent == null) return
+    val action = intent.action
+    val openActiveFocus =
+      intent.getBooleanExtra(FocusTimerNotificationHelper.EXTRA_OPEN_ACTIVE_FOCUS, false)
     val focusTaskId = intent.getStringExtra(PulseFlowWidgetUpdater.EXTRA_WIDGET_FOCUS_TASK_ID)
     val openCheckIn = intent.getBooleanExtra(PulseFlowWidgetUpdater.EXTRA_WIDGET_OPEN_CHECKIN, false)
-    if (!focusTaskId.isNullOrBlank()) {
-      intent.removeExtra(PulseFlowWidgetUpdater.EXTRA_WIDGET_FOCUS_TASK_ID)
-      navigateToTodayTrigger += 1
-      viewModel.requestFocusSessionById(focusTaskId)
-    } else if (openCheckIn) {
-      intent.removeExtra(PulseFlowWidgetUpdater.EXTRA_WIDGET_OPEN_CHECKIN)
-      navigateToTodayTrigger += 1
+
+    when {
+      action == PulseFocusTileService.ACTION_SHORTCUT_CHECKIN -> {
+        navigateToTodayTrigger += 1
+      }
+      action == PulseFocusTileService.ACTION_SHORTCUT_QUICK_FOCUS -> {
+        navigateToTodayTrigger += 1
+        viewModel.startQuickFocusOrOpenActive()
+      }
+      action == PulseFocusTileService.ACTION_SHORTCUT_ADD_TASK -> {
+        viewModel.openCreateTask()
+      }
+      openActiveFocus -> {
+        intent.removeExtra(FocusTimerNotificationHelper.EXTRA_OPEN_ACTIVE_FOCUS)
+        navigateToTodayTrigger += 1
+        viewModel.openActiveFocusFromNotification()
+      }
+      !focusTaskId.isNullOrBlank() -> {
+        intent.removeExtra(PulseFlowWidgetUpdater.EXTRA_WIDGET_FOCUS_TASK_ID)
+        navigateToTodayTrigger += 1
+        viewModel.requestFocusSessionById(focusTaskId)
+      }
+      openCheckIn -> {
+        intent.removeExtra(PulseFlowWidgetUpdater.EXTRA_WIDGET_OPEN_CHECKIN)
+        navigateToTodayTrigger += 1
+      }
     }
   }
 }
@@ -301,8 +328,9 @@ private fun PulseFlowAppShell(
   onSelectThemeMode: (ThemeModePreference) -> Unit,
   onSelectAccentPalette: (AccentPalettePreference) -> Unit,
   onSelectDisplayDensity: (DisplayDensityPreference) -> Unit,
-  onSelectSurfaceStyle: (SurfaceStylePreference) -> Unit,
   onToggleReduceMotion: (Boolean) -> Unit,
+  onToggleFocusCompletionAlerts: (Boolean) -> Unit,
+  onToggleAutoDndDuringFocus: (Boolean) -> Unit = {},
   onSaveRhythmProfile: (
     Int,
     Int,
@@ -344,15 +372,10 @@ private fun PulseFlowAppShell(
   onDismissDelete: () -> Unit,
   onConfirmDelete: () -> Unit,
   onStartFocus: (TaskItem) -> Unit,
+  onMarkFocusNotificationPermissionPrompted: () -> Unit,
   onResumeInterruptedFocus: () -> Unit,
   onCompleteInterruptedFocus: () -> Unit,
   onDiscardInterruptedFocus: () -> Unit,
-  onSelectFocusTimerMode: (FocusTimerMode) -> Unit,
-  onSelectFocusDuration: (Int) -> Unit,
-  onTogglePauseFocus: () -> Unit,
-  onFinishFocusEarly: () -> Unit,
-  onSubmitFocusOutcome: (SessionOutcome) -> Unit,
-  onDismissFocus: () -> Unit,
   onLowerLoadToday: () -> Unit,
   onRecoverMissed: (TaskItem) -> Unit,
   onApplyRecovery: (TaskItem, RecoverySuggestion) -> Unit,
@@ -385,6 +408,37 @@ private fun PulseFlowAppShell(
   val haptics = LocalHapticFeedback.current
   val reduceMotion = LocalPulseFlowReduceMotion.current
   val latestNowMillis by rememberUpdatedState(uiState.nowMillis)
+
+  var pendingFocusTaskForPermission by remember { mutableStateOf<TaskItem?>(null) }
+  val focusPermissionLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+      val task = pendingFocusTaskForPermission
+      pendingFocusTaskForPermission = null
+      if (task != null) {
+        onStartFocus(task)
+      }
+    }
+
+  val startFocusWithPermissionPrompt: (TaskItem) -> Unit =
+    remember(
+      context,
+      uiState.hasPromptedFocusNotificationPermission,
+      onStartFocus,
+    ) {
+      { task ->
+        val needsPrompt =
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !TaskNotificationHelper.hasPostPermission(context) &&
+            !uiState.hasPromptedFocusNotificationPermission
+        if (needsPrompt) {
+          pendingFocusTaskForPermission = task
+        } else {
+          onStartFocus(task)
+        }
+      }
+    }
 
   val exportBackupLauncher =
     rememberLauncherForActivityResult(
@@ -452,9 +506,12 @@ private fun PulseFlowAppShell(
       }
     }
 
+  var activeTabScrollJob by remember { mutableStateOf<Job?>(null) }
+
   LaunchedEffect(pagerState.interactionSource) {
     pagerState.interactionSource.interactions.collect { interaction ->
       if (interaction is DragInteraction.Start) {
+        activeTabScrollJob?.cancel()
         pendingNavTargetState.value = null
       }
     }
@@ -472,12 +529,19 @@ private fun PulseFlowAppShell(
   val undoSnapshot = uiState.undoRecoverySnapshot
   LaunchedEffect(undoSnapshot) {
     if (undoSnapshot != null) {
+      snackbarHostState.currentSnackbarData?.dismiss()
+      val dismissTimerJob =
+        launch {
+          delay(4_000L)
+          snackbarHostState.currentSnackbarData?.dismiss()
+        }
       val result =
         snackbarHostState.showSnackbar(
           message = undoSnapshot.message,
           actionLabel = "Hoàn tác",
-          duration = SnackbarDuration.Long,
+          duration = SnackbarDuration.Indefinite,
         )
+      dismissTimerJob.cancel()
       if (result == SnackbarResult.ActionPerformed) {
         onUndoRecovery()
       } else {
@@ -502,29 +566,31 @@ private fun PulseFlowAppShell(
       { index ->
         val target = index.coerceIn(0, destinations.lastIndex)
         val currentLogical = pendingNavTargetState.value ?: pagerState.currentPage
-        if (target != currentLogical) {
+        if (target != currentLogical || activeTabScrollJob?.isActive == true) {
+          activeTabScrollJob?.cancel()
           pendingNavTargetState.value = target
-          coroutineScope.launch {
-            try {
-              if (reduceMotion) {
-                pagerState.scrollToPage(target)
-              } else {
-                val currentPage = pagerState.currentPage
-                if (abs(target - currentPage) > 1) {
-                  val neighbor = if (target > currentPage) target - 1 else target + 1
-                  pagerState.scrollToPage(neighbor)
+          activeTabScrollJob =
+            coroutineScope.launch {
+              try {
+                if (reduceMotion) {
+                  pagerState.scrollToPage(target)
+                } else {
+                  val currentPage = pagerState.currentPage
+                  if (abs(target - currentPage) > 1) {
+                    val neighbor = if (target > currentPage) target - 1 else target + 1
+                    pagerState.scrollToPage(neighbor)
+                  }
+                  pagerState.animateScrollToPage(
+                    page = target,
+                    animationSpec = PulseMotion.tabSwitchSpring(reduceMotion = false),
+                  )
                 }
-                pagerState.animateScrollToPage(
-                  page = target,
-                  animationSpec = PulseMotion.tabSwitchSpring(reduceMotion = false),
-                )
-              }
-            } finally {
-              if (pendingNavTargetState.value == target) {
-                pendingNavTargetState.value = null
+              } finally {
+                if (pendingNavTargetState.value == target) {
+                  pendingNavTargetState.value = null
+                }
               }
             }
-          }
         }
       }
     }
@@ -536,6 +602,7 @@ private fun PulseFlowAppShell(
 
   LaunchedEffect(navigateToTodayTrigger, reduceMotion) {
     if (navigateToTodayTrigger > 0) {
+      activeTabScrollJob?.cancel()
       pendingNavTargetState.value = 0
       try {
         if (reduceMotion) {
@@ -596,6 +663,8 @@ private fun PulseFlowAppShell(
           onSelectCheckIn = onSelectCheckIn,
           onOpenSetup = onOpenSetup,
           onOpenAppearanceSettings = onOpenAppearanceSettings,
+          onToggleFocusCompletionAlerts = onToggleFocusCompletionAlerts,
+          onToggleAutoDndDuringFocus = onToggleAutoDndDuringFocus,
           onLowerLoadToday = onLowerLoadToday,
           onAddTask = onOpenCreateTask,
           onEditTask = onOpenEditTask,
@@ -603,7 +672,7 @@ private fun PulseFlowAppShell(
           onPostponeTomorrow = onPostponeTaskTomorrow,
           onSwipeComplete = onSwipeComplete,
           onOpenTaskQuickAction = onOpenTaskQuickAction,
-          onStartFocus = onStartFocus,
+          onStartFocus = startFocusWithPermissionPrompt,
           onRecoverMissed = onRecoverMissed,
           onResumeInterruptedFocus = onResumeInterruptedFocus,
           onCompleteInterruptedFocus = onCompleteInterruptedFocus,
@@ -640,7 +709,6 @@ private fun PulseFlowAppShell(
         onSelectThemeMode = onSelectThemeMode,
         onSelectAccentPalette = onSelectAccentPalette,
         onSelectDisplayDensity = onSelectDisplayDensity,
-        onSelectSurfaceStyle = onSelectSurfaceStyle,
         onToggleReduceMotion = onToggleReduceMotion,
         onDismiss = onDismissAppearanceSettings,
       )
@@ -654,19 +722,6 @@ private fun PulseFlowAppShell(
         onDismiss = onCloseEditor,
         onClearError = onClearEditorError,
         onSave = onSaveTaskDraft,
-      )
-    }
-
-    val activeFocus = uiState.activeFocusSession
-    if (activeFocus != null) {
-      FocusSessionSheet(
-        sessionState = activeFocus,
-        onSelectTimerMode = onSelectFocusTimerMode,
-        onSelectDuration = onSelectFocusDuration,
-        onTogglePause = onTogglePauseFocus,
-        onFinishEarly = onFinishFocusEarly,
-        onSubmitOutcome = onSubmitFocusOutcome,
-        onDismiss = onDismissFocus,
       )
     }
 
@@ -778,6 +833,75 @@ private fun PulseFlowAppShell(
         },
       )
     }
+
+    val permissionPromptTask = pendingFocusTaskForPermission
+    if (permissionPromptTask != null) {
+      AlertDialog(
+        onDismissRequest = {
+          onMarkFocusNotificationPermissionPrompted()
+          pendingFocusTaskForPermission = null
+          onStartFocus(permissionPromptTask)
+        },
+        icon = {
+          Icon(
+            imageVector = Icons.Rounded.NotificationsActive,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+          )
+        },
+        title = { Text(stringResource(R.string.focus_notification_permission_title)) },
+        text = { Text(stringResource(R.string.focus_notification_permission_desc)) },
+        confirmButton = {
+          TextButton(
+            onClick = {
+              onMarkFocusNotificationPermissionPrompted()
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                focusPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+              } else {
+                pendingFocusTaskForPermission = null
+                onStartFocus(permissionPromptTask)
+              }
+            },
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("allow_focus_notification_permission_button"),
+          ) {
+            Text(stringResource(R.string.focus_notification_permission_allow))
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = {
+              onMarkFocusNotificationPermissionPrompted()
+              pendingFocusTaskForPermission = null
+              onStartFocus(permissionPromptTask)
+            },
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("skip_focus_notification_permission_button"),
+          ) {
+            Text(stringResource(R.string.focus_notification_permission_later))
+          }
+        },
+      )
+    }
+  }
+}
+
+@Composable
+private fun FocusSessionSheetHost(viewModel: PulseFlowViewModel) {
+  val activeFocus by viewModel.activeFocusSession.collectAsStateWithLifecycle()
+  if (activeFocus != null) {
+    FocusSessionSheet(
+      sessionState = activeFocus!!,
+      timerClockFlow = viewModel.focusTimerClock,
+      onSelectTimerMode = viewModel::selectFocusTimerMode,
+      onSelectDuration = viewModel::selectFocusDuration,
+      onTogglePause = viewModel::togglePauseFocusSession,
+      onFinishEarly = viewModel::finishFocusSessionEarly,
+      onSubmitOutcome = viewModel::submitFocusOutcome,
+      onDismiss = viewModel::dismissFocusSession,
+    )
   }
 }
 
@@ -829,6 +953,8 @@ private fun PulseTabPager(
   onSelectCheckIn: (CheckInFeeling) -> Unit,
   onOpenSetup: () -> Unit,
   onOpenAppearanceSettings: () -> Unit,
+  onToggleFocusCompletionAlerts: (Boolean) -> Unit,
+  onToggleAutoDndDuringFocus: (Boolean) -> Unit = {},
   onLowerLoadToday: () -> Unit,
   onAddTask: () -> Unit,
   onEditTask: (Task) -> Unit,
@@ -860,63 +986,88 @@ private fun PulseTabPager(
       }
     }
 
+  val reduceMotion = LocalPulseFlowReduceMotion.current
+
   HorizontalPager(
     state = pagerState,
     beyondViewportPageCount = 2,
     key = { page -> destinations[page].testTag },
     modifier = modifier,
   ) { page ->
-    when (page) {
-      0 ->
-        TodayScreen(
-          uiState = uiState,
-          isTabActive = isTodayActive,
-          onSelectCheckIn = onSelectCheckIn,
-          onOpenSetup = onOpenSetup,
-          onOpenAppearanceSettings = onOpenAppearanceSettings,
-          onLowerLoadToday = onLowerLoadToday,
-          onAddTask = onAddTask,
-          onEditTask = onEditTask,
-          onToggleComplete = onToggleComplete,
-          onPostponeTomorrow = onPostponeTomorrow,
-          onRequestDelete = onRequestDelete,
-          onSwipeComplete = onSwipeComplete,
-          onSwipeLeftAction = onOpenTaskQuickAction,
-          onStartFocus = onStartFocus,
-          onRecoverMissed = onRecoverMissed,
-          onResumeInterruptedFocus = onResumeInterruptedFocus,
-          onCompleteInterruptedFocus = onCompleteInterruptedFocus,
-          onDiscardInterruptedFocus = onDiscardInterruptedFocus,
-        )
-      1 ->
-        InboxScreen(
-          uiState = uiState,
-          onSelectFilter = onSelectFilter,
-          onSelectSortOrder = onSelectSortOrder,
-          onToggleFitNow = onToggleFitNow,
-          onDisableFitNow = onDisableFitNow,
-          onShowAllTasks = onShowAllTasks,
-          onAddTask = onAddTask,
-          onEditTask = onEditTask,
-          onToggleComplete = onToggleComplete,
-          onPostponeTomorrow = onPostponeTomorrow,
-          onSwipeComplete = onSwipeComplete,
-          onSwipeLeftAction = onOpenTaskQuickAction,
-          onRequestDelete = onRequestDelete,
-          onStartFocus = onStartFocus,
-          onRecoverMissed = onRecoverMissed,
-        )
-      else ->
-        InsightsScreen(
-          summary = uiState.insightsSummary,
-          preferences = uiState.preferences,
-          appearance = uiState.appearance,
-          rhythmSummary = uiState.dailyRhythmSummary,
-          onOpenRhythmSetup = onOpenSetup,
-          onOpenAppearanceSettings = onOpenAppearanceSettings,
-          onExportBackup = onExportBackup,
-          onImportBackup = onImportBackup,
-        )
+    val pageModifier =
+      if (reduceMotion) {
+        Modifier.fillMaxSize()
+      } else {
+        Modifier
+          .fillMaxSize()
+          .graphicsLayer {
+            val signedOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+            val absOffset = abs(signedOffset).coerceIn(0f, 1f)
+            val s = 1f - 0.02f * absOffset
+            scaleX = s
+            scaleY = s
+            alpha = 1f - 0.14f * absOffset
+            translationX = -signedOffset * 12.dp.toPx()
+          }
+      }
+    Box(modifier = pageModifier) {
+      when (page) {
+        0 ->
+          TodayScreen(
+            uiState = uiState,
+            isTabActive = isTodayActive,
+            onSelectCheckIn = onSelectCheckIn,
+            onOpenSetup = onOpenSetup,
+            onOpenAppearanceSettings = onOpenAppearanceSettings,
+            onLowerLoadToday = onLowerLoadToday,
+            onAddTask = onAddTask,
+            onEditTask = onEditTask,
+            onToggleComplete = onToggleComplete,
+            onPostponeTomorrow = onPostponeTomorrow,
+            onRequestDelete = onRequestDelete,
+            onSwipeComplete = onSwipeComplete,
+            onSwipeLeftAction = onPostponeTomorrow,
+            onStartFocus = onStartFocus,
+            onRecoverMissed = onRecoverMissed,
+            onResumeInterruptedFocus = onResumeInterruptedFocus,
+            onCompleteInterruptedFocus = onCompleteInterruptedFocus,
+            onDiscardInterruptedFocus = onDiscardInterruptedFocus,
+          )
+        1 ->
+          InboxScreen(
+            uiState = uiState,
+            onSelectFilter = onSelectFilter,
+            onSelectSortOrder = onSelectSortOrder,
+            onToggleFitNow = onToggleFitNow,
+            onDisableFitNow = onDisableFitNow,
+            onShowAllTasks = onShowAllTasks,
+            onAddTask = onAddTask,
+            onEditTask = onEditTask,
+            onToggleComplete = onToggleComplete,
+            onPostponeTomorrow = onPostponeTomorrow,
+            onSwipeComplete = onSwipeComplete,
+            onSwipeLeftAction = onPostponeTomorrow,
+            onRequestDelete = onRequestDelete,
+            onStartFocus = onStartFocus,
+            onRecoverMissed = onRecoverMissed,
+            isTaskEditorOpen = uiState.editorState != null,
+          )
+        else ->
+          InsightsScreen(
+            summary = uiState.insightsSummary,
+            preferences = uiState.preferences,
+            appearance = uiState.appearance,
+            rhythmSummary = uiState.dailyRhythmSummary,
+            focusCompletionAlertsEnabled = uiState.focusCompletionAlertsEnabled,
+            autoDndDuringFocus = uiState.autoDndDuringFocus,
+            onOpenRhythmSetup = onOpenSetup,
+            onOpenAppearanceSettings = onOpenAppearanceSettings,
+            onToggleFocusCompletionAlerts = onToggleFocusCompletionAlerts,
+            onToggleAutoDndDuringFocus = onToggleAutoDndDuringFocus,
+            onExportBackup = onExportBackup,
+            onImportBackup = onImportBackup,
+          )
+      }
     }
   }
 }
@@ -942,17 +1093,17 @@ private fun PulseBottomNavigationBar(
 
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainer,
-    tonalElevation = 2.dp,
+    tonalElevation = 1.dp,
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
         .windowInsetsPadding(NavigationBarDefaults.windowInsets)
-        .height(66.dp)
+        .height(72.dp)
         .drawBehind {
           val count = destinations.size.coerceAtLeast(1)
-          val pillWidth = 56.dp.toPx()
-          val pillHeight = 28.dp.toPx()
+          val pillWidth = 64.dp.toPx()
+          val pillHeight = 32.dp.toPx()
           val pos =
             when {
               reduceMotion -> selectedIndexState.value.toFloat()
@@ -966,7 +1117,7 @@ private fun PulseBottomNavigationBar(
           val left =
             (centerX - pillWidth / 2f).coerceIn(0f, (size.width - pillWidth).coerceAtLeast(0f))
           val top =
-            if (pillTopPx.isNaN()) (size.height - pillHeight) * 0.28f else pillTopPx
+            if (pillTopPx.isNaN()) (size.height - pillHeight) * 0.25f else pillTopPx
           drawRoundRect(
             color = pillColor,
             topLeft = Offset(left, top),
@@ -993,7 +1144,7 @@ private fun PulseBottomNavigationBar(
             .semantics { selected = isSelected }
             .clickable(
               interactionSource = tabInteraction,
-              indication = ripple(bounded = false, radius = 34.dp),
+              indication = ripple(bounded = false, radius = 36.dp),
               role = Role.Tab,
               onClick = { onSelectDestination(index) },
             )
@@ -1004,8 +1155,8 @@ private fun PulseBottomNavigationBar(
           Box(
             modifier =
               Modifier
-                .width(56.dp)
-                .height(28.dp)
+                .width(64.dp)
+                .height(32.dp)
                 .then(
                   if (index == 0) {
                     Modifier.onPlaced { coords ->
@@ -1023,16 +1174,16 @@ private fun PulseBottomNavigationBar(
               tint = contentColor,
             )
           }
-          Spacer(modifier = Modifier.height(2.dp))
+          Spacer(modifier = Modifier.height(3.dp))
           Text(
             text = stringResource(dest.labelRes),
             style =
               MaterialTheme.typography.labelMedium.copy(
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
               ),
             color = labelColor,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            softWrap = false,
           )
         }
       }

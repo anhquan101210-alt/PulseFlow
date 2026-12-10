@@ -115,19 +115,31 @@ class RoundedPolygonFacetShape(
   }
 }
 
+object ExpressiveOrganicShape {
+  val SoftScallopShape: Shape =
+    ScallopedRadialShape(lobes = 8, amplitudeFraction = 0.12f)
+  val RoundedCloverShape: Shape =
+    ScallopedRadialShape(lobes = 4, amplitudeFraction = 0.16f, phaseOffsetRad = (PI / 4.0).toFloat())
+  val BurstScallopShape: Shape =
+    ScallopedRadialShape(lobes = 12, amplitudeFraction = 0.13f)
+  val SoftDiamondShape: Shape =
+    RoundedPolygonFacetShape(sides = 4, cornerRounding = 0.34f, rotationDeg = -90f)
+}
+
 object ExpressiveShapes {
-  val Cookie4: Shape = ScallopedRadialShape(lobes = 4, amplitudeFraction = 0.105f, phaseOffsetRad = (PI / 4.0).toFloat())
+  val Cookie4: Shape = ExpressiveOrganicShape.RoundedCloverShape
   val Cookie7: Shape = ScallopedRadialShape(lobes = 7, amplitudeFraction = 0.085f)
   val Cookie9: Shape = ScallopedRadialShape(lobes = 9, amplitudeFraction = 0.075f)
-  val Sunny: Shape = ScallopedRadialShape(lobes = 9, amplitudeFraction = 0.135f)
-  val Gem: Shape = RoundedPolygonFacetShape(sides = 6, cornerRounding = 0.28f, rotationDeg = -90f)
+  val Burst12: Shape = ExpressiveOrganicShape.BurstScallopShape
+  val Sunny: Shape = ExpressiveOrganicShape.BurstScallopShape
+  val Gem: Shape = ExpressiveOrganicShape.SoftDiamondShape
 }
 
 fun expressiveBandShape(band: EnergyBand): Shape =
   when (band) {
-    EnergyBand.PEAK -> ExpressiveShapes.Sunny
-    EnergyBand.STABLE -> ExpressiveShapes.Gem
-    EnergyBand.LOW -> ExpressiveShapes.Cookie4
+    EnergyBand.PEAK -> ExpressiveOrganicShape.BurstScallopShape
+    EnergyBand.STABLE -> ExpressiveOrganicShape.SoftDiamondShape
+    EnergyBand.LOW -> ExpressiveOrganicShape.RoundedCloverShape
   }
 
 @Composable

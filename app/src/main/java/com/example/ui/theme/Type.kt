@@ -88,7 +88,7 @@ val MonoFontFamily: FontFamily =
     FontFamily(Font(R.font.jetbrains_mono, FontWeight.Normal))
   }
 
-val PulseFlowTypography =
+val PulseTypography =
   Typography(
     displayLarge =
       TextStyle(
@@ -111,9 +111,17 @@ val PulseFlowTypography =
     displaySmall =
       TextStyle(
         fontFamily = DisplayFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 34.sp,
+        lineHeight = 42.sp,
+        letterSpacing = (-0.6).sp,
+      ),
+    headlineLarge =
+      TextStyle(
+        fontFamily = DisplayFontFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 34.sp,
+        lineHeight = 42.sp,
         letterSpacing = (-0.6).sp,
       ),
     headlineMedium =
@@ -121,7 +129,7 @@ val PulseFlowTypography =
         fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 26.sp,
-        lineHeight = 32.sp,
+        lineHeight = 33.sp,
         letterSpacing = (-0.35).sp,
       ),
     headlineSmall =
@@ -129,7 +137,7 @@ val PulseFlowTypography =
         fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 22.sp,
-        lineHeight = 29.sp,
+        lineHeight = 30.sp,
         letterSpacing = (-0.25).sp,
       ),
     titleLarge =
@@ -137,23 +145,23 @@ val PulseFlowTypography =
         fontFamily = DisplayFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
-        lineHeight = 26.sp,
+        lineHeight = 27.sp,
         letterSpacing = (-0.2).sp,
       ),
     titleMedium =
       TextStyle(
         fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.5.sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp,
         lineHeight = 22.5.sp,
-        letterSpacing = (-0.05).sp,
+        letterSpacing = (-0.1).sp,
       ),
     titleSmall =
       TextStyle(
         fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 14.5.sp,
-        lineHeight = 20.sp,
+        lineHeight = 20.5.sp,
         letterSpacing = 0.sp,
       ),
     bodyLarge =
@@ -161,7 +169,7 @@ val PulseFlowTypography =
         fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.5.sp,
-        lineHeight = 23.sp,
+        lineHeight = 23.5.sp,
         letterSpacing = 0.1.sp,
       ),
     bodyMedium =
@@ -177,13 +185,13 @@ val PulseFlowTypography =
         fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.5.sp,
-        lineHeight = 18.sp,
+        lineHeight = 18.5.sp,
         letterSpacing = 0.15.sp,
       ),
     labelLarge =
       TextStyle(
         fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.1.sp,
@@ -192,45 +200,52 @@ val PulseFlowTypography =
       TextStyle(
         fontFamily = BodyFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.2.sp,
+        fontSize = 12.5.sp,
+        lineHeight = 16.5.sp,
+        letterSpacing = 0.15.sp,
       ),
     labelSmall =
       TextStyle(
         fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 11.5.sp,
-        lineHeight = 15.sp,
+        lineHeight = 15.5.sp,
         letterSpacing = 0.2.sp,
       ),
   )
 
+val PulseExpressiveTypography: Typography = PulseTypography
+
+val PulseFlowTypography: Typography = PulseTypography
+
 object PulseTabularTypography {
   val timerDisplay =
-    PulseFlowTypography.displayMedium.copy(
+    PulseTypography.displayMedium.copy(
       fontFamily = MonoFontFamily,
       fontWeight = FontWeight.Bold,
+      fontSize = 46.sp,
+      lineHeight = 52.sp,
+      letterSpacing = (-0.6).sp,
       fontFeatureSettings = "tnum",
     )
 
   val clockPill =
     TextStyle(
       fontFamily = MonoFontFamily,
-      fontWeight = FontWeight.SemiBold,
-      fontSize = 13.5.sp,
+      fontWeight = FontWeight.Bold,
+      fontSize = 13.sp,
       lineHeight = 18.sp,
-      letterSpacing = 0.15.sp,
+      letterSpacing = 0.05.sp,
       fontFeatureSettings = "tnum",
     )
 
   val axisTick =
     TextStyle(
       fontFamily = MonoFontFamily,
-      fontWeight = FontWeight.Medium,
+      fontWeight = FontWeight.SemiBold,
       fontSize = 11.sp,
       lineHeight = 14.sp,
-      letterSpacing = 0.25.sp,
+      letterSpacing = 0.15.sp,
       fontFeatureSettings = "tnum",
     )
 
@@ -238,9 +253,9 @@ object PulseTabularTypography {
     TextStyle(
       fontFamily = DisplayFontFamily,
       fontWeight = FontWeight.Bold,
-      fontSize = 14.sp,
+      fontSize = 15.sp,
       lineHeight = 20.sp,
-      letterSpacing = 0.sp,
+      letterSpacing = (-0.1).sp,
       fontFeatureSettings = "tnum",
     )
 
@@ -250,7 +265,7 @@ object PulseTabularTypography {
       fontWeight = FontWeight.Bold,
       fontSize = 13.5.sp,
       lineHeight = 18.sp,
-      letterSpacing = 0.1.sp,
+      letterSpacing = 0.05.sp,
       fontFeatureSettings = "tnum",
     )
 
@@ -277,27 +292,27 @@ object PulseTabularTypography {
   val metricChip =
     TextStyle(
       fontFamily = DisplayFontFamily,
-      fontWeight = FontWeight.SemiBold,
-      fontSize = 12.sp,
+      fontWeight = FontWeight.Bold,
+      fontSize = 12.5.sp,
       lineHeight = 16.sp,
-      letterSpacing = 0.1.sp,
+      letterSpacing = 0.05.sp,
       fontFeatureSettings = "tnum",
     )
 
   val compactStat =
     TextStyle(
       fontFamily = MonoFontFamily,
-      fontWeight = FontWeight.SemiBold,
+      fontWeight = FontWeight.Bold,
       fontSize = 12.sp,
       lineHeight = 16.sp,
-      letterSpacing = 0.1.sp,
+      letterSpacing = 0.05.sp,
       fontFeatureSettings = "tnum",
     )
 
   val metricCaption =
     TextStyle(
-      fontFamily = DisplayFontFamily,
-      fontWeight = FontWeight.Normal,
+      fontFamily = BodyFontFamily,
+      fontWeight = FontWeight.Medium,
       fontSize = 12.5.sp,
       lineHeight = 18.sp,
       letterSpacing = 0.1.sp,

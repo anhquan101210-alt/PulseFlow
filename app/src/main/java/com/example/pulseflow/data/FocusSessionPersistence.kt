@@ -1,5 +1,6 @@
 package com.example.pulseflow.data
 
+import androidx.compose.runtime.Immutable
 import com.pulseflow.core.model.EnergyBand
 import com.pulseflow.core.model.FocusTimerMode
 import com.pulseflow.core.model.Task
@@ -7,6 +8,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+@Immutable
 @Serializable
 data class PersistedFocusSessionSnapshot(
   val taskId: String,
@@ -19,8 +21,12 @@ data class PersistedFocusSessionSnapshot(
   val activeSegmentStartedAtMillis: Long? = null,
   val energyBandAtStart: String,
   val showOutcomePicker: Boolean = false,
+  val completionNotified: Boolean = false,
+  val activeSegmentElapsedRealtimeMillis: Long? = null,
+  val syncRevision: Long = 0L,
 )
 
+@Immutable
 data class InterruptedFocusRecovery(
   val task: Task,
   val suggestedMinutes: Int,
@@ -56,20 +62,38 @@ object FocusSessionSnapshotSerializer {
     return parsed
   }
 
+  fun computeElapsedMillis(
+    snapshot: PersistedFocusSessionSnapshot,
+    nowWallMillis: Long,
+    nowElapsedRealtimeMillis: Long? = null,
+  ): Long {
+    val runningDelta =
+      if (!snapshot.isPaused && !snapshot.showOutcomePicker) {
+        val segRealtime = snapshot.activeSegmentElapsedRealtimeMillis
+        when {
+          segRealtime != null &&
+            nowElapsedRealtimeMillis != null &&
+            nowElapsedRealtimeMillis >= segRealtime ->
+            (nowElapsedRealtimeMillis - segRealtime).coerceAtLeast(0L)
+          snapshot.activeSegmentStartedAtMillis != null ->
+            (nowWallMillis - snapshot.activeSegmentStartedAtMillis).coerceAtLeast(0L)
+          else -> 0L
+        }
+      } else {
+        0L
+      }
+    return (snapshot.accumulatedElapsedMillis + runningDelta).coerceAtLeast(0L)
+  }
+
   fun reconstructRecovery(
     snapshot: PersistedFocusSessionSnapshot,
     task: Task,
     nowMillis: Long,
+    nowElapsedRealtimeMillis: Long? = null,
   ): InterruptedFocusRecovery {
     val mode = FocusTimerMode.valueOf(snapshot.timerMode)
     val band = EnergyBand.valueOf(snapshot.energyBandAtStart)
-    val runningDelta =
-      if (!snapshot.isPaused && !snapshot.showOutcomePicker && snapshot.activeSegmentStartedAtMillis != null) {
-        (nowMillis - snapshot.activeSegmentStartedAtMillis).coerceAtLeast(0L)
-      } else {
-        0L
-      }
-    val totalElapsedMillis = (snapshot.accumulatedElapsedMillis + runningDelta).coerceAtLeast(0L)
+    val totalElapsedMillis = computeElapsedMillis(snapshot, nowMillis, nowElapsedRealtimeMillis)
     val totalElapsedSeconds = (totalElapsedMillis / 1_000L).toInt()
     val plannedSeconds = snapshot.plannedMinutes * 60
 

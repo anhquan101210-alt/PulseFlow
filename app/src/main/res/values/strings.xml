@@ -40,6 +40,14 @@
     <!-- Local notifications & permissions -->
     <string name="notification_channel_name">Nhắc nhở công việc PulseFlow</string>
     <string name="notification_channel_desc">Thông báo ngoại tuyến nhắc bạn thực hiện công việc đúng hạn hoặc đúng nhịp năng lượng.</string>
+    <string name="focus_notification_channel_name">Hoàn thành phiên tập trung</string>
+    <string name="focus_notification_channel_desc">Thông báo khi đồng hồ đếm ngược phiên tập trung kết thúc.</string>
+    <string name="focus_live_channel_name">Phiên tập trung trực tiếp</string>
+    <string name="focus_live_channel_desc">Hiển thị bộ đếm phiên tập trung trên màn hình khóa, Live Updates, Now Bar và thanh trạng thái.</string>
+    <string name="focus_notification_permission_title">Hiển thị đồng hồ trên màn hình khóa</string>
+    <string name="focus_notification_permission_desc">Cho phép thông báo để PulseFlow hiển thị đồng hồ phiên tập trung trực tiếp trên màn hình khóa và thanh trạng thái với nút Tạm dừng / Hoàn thành.</string>
+    <string name="focus_notification_permission_allow">Cho phép</string>
+    <string name="focus_notification_permission_later">Để sau</string>
     <string name="notification_permission_title">Cho phép thông báo nhắc việc</string>
     <string name="notification_permission_desc">PulseFlow nhắc nhở hoàn toàn cục bộ trên máy, không cần Internet. Hãy cấp quyền thông báo để nhận lời nhắc đúng giờ.</string>
     <string name="notification_permission_grant">Cho phép thông báo</string>
@@ -57,10 +65,42 @@
 
     <!-- Home screen widget -->
     <string name="widget_description">Hiển thị mức năng lượng hiện tại, 1 việc hợp lúc này và nút mở nhanh phiên tập trung.</string>
+    <string name="widget_label_bento">Thẻ Bento Năng lượng</string>
+    <string name="widget_desc_bento">Thẻ Squircle bo sâu chia khối: đồng hồ, % năng lượng, thanh nhịp và việc gợi ý.</string>
+    <string name="widget_label_scallop">Vỏ sò 12 cánh</string>
+    <string name="widget_desc_scallop">Vỏ sò 12 cánh hữu cơ kèm vòng cung tiến trình năng lượng, chạm để check-in.</string>
+    <string name="widget_label_clover">Cỏ 4 lá Check-in</string>
+    <string name="widget_desc_clover">Khối cỏ 4 lá bo tròn hiển thị trạng thái nhịp và nút check-in 1 chạm.</string>
+    <string name="widget_label_action_pill">Viên thuốc Hành động</string>
+    <string name="widget_desc_action_pill">Thanh viên thuốc gọn gàng với 1 việc hợp lúc này cùng nút check-in và tập trung.</string>
+    <string name="widget_label_orbital">Vòng tròn Đồng tâm</string>
+    <string name="widget_desc_orbital">Khối tròn đồng tâm với viên thuốc nổi hiển thị giờ hệ thống và % năng lượng.</string>
+    <string name="widget_label_segmented_meter">Thanh pin Năng lượng</string>
+    <string name="widget_desc_segmented_meter">Thanh viên thuốc hai phần biểu thị % năng lượng trực quan, chạm để cập nhật nhịp.</string>
     <string name="widget_default_energy">Ổn định</string>
     <string name="widget_default_time">09:00</string>
     <string name="widget_empty_title">Chưa có việc đang chờ</string>
     <string name="widget_empty_meta">Chạm Check-in để cập nhật nhịp</string>
     <string name="widget_action_checkin">Check-in</string>
     <string name="widget_action_open_session">Mở phiên</string>
+
+    <!-- Quick Settings tile & App Shortcuts -->
+    <string name="qs_tile_idle_label">Tập trung nhanh</string>
+    <string name="qs_tile_idle_subtitle">Chạm để bắt đầu</string>
+    <string name="qs_tile_active_label">Đang tập trung</string>
+    <string name="qs_tile_paused_label">Tạm dừng tập trung</string>
+
+    <string name="shortcut_checkin_short">Check-in</string>
+    <string name="shortcut_checkin_long">Check-in năng lượng</string>
+    <string name="shortcut_quick_focus_short">Tập trung</string>
+    <string name="shortcut_quick_focus_long">Tập trung nhanh</string>
+    <string name="shortcut_add_task_short">Thêm việc</string>
+    <string name="shortcut_add_task_long">Thêm việc mới</string>
+
+    <!-- DND & Pre-sleep wind-down -->
+    <string name="dnd_focus_title">Tự bật Không làm phiền khi tập trung</string>
+    <string name="dnd_focus_desc">Tự động chuyển sang chế độ ưu tiên khi đếm phiên và khôi phục ngay khi tạm dừng hoặc hoàn thành.</string>
+    <string name="dnd_permission_action">Cấp quyền Không làm phiền</string>
+    <string name="wind_down_banner_title">Sắp đến giờ nghỉ ngơi</string>
+    <string name="wind_down_banner_desc">60 phút trước giờ ngủ: Ưu tiên tác vụ nhẹ nhàng, thư giãn hoặc chuẩn bị kết thúc ngày.</string>
 </resources>

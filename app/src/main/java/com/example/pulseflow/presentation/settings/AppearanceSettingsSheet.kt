@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,10 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DensityMedium
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material.icons.rounded.Palette
@@ -40,6 +41,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -64,18 +66,15 @@ import androidx.compose.ui.unit.dp
 import com.example.pulseflow.data.AccentPalettePreference
 import com.example.pulseflow.data.AppearancePreferences
 import com.example.pulseflow.data.DisplayDensityPreference
-import com.example.pulseflow.data.SurfaceStylePreference
 import com.example.pulseflow.data.ThemeModePreference
 import com.example.pulseflow.presentation.design.PulseMotion
-import com.example.pulseflow.presentation.design.liquidGlassRim
-import com.example.pulseflow.presentation.design.liquidGlassTopEdge
 import com.example.pulseflow.presentation.design.pulsePrimaryAction
 import com.example.pulseflow.presentation.design.pulseSelectionButton
 import com.example.pulseflow.presentation.design.rememberPulseInteractionSource
 import com.example.ui.theme.CalmTealPrimaryLight
 import com.example.ui.theme.LocalPulseFlowDensityMetrics
 import com.example.ui.theme.LocalPulseFlowReduceMotion
-import com.example.ui.theme.LocalPulseFlowSurfaceTokens
+import com.example.ui.theme.PulseExpressiveShapeTokens
 import com.example.ui.theme.PulsePurple
 import com.example.ui.theme.WarmAmberPrimaryLight
 import kotlinx.coroutines.launch
@@ -87,7 +86,6 @@ fun AppearanceSettingsSheet(
   onSelectThemeMode: (ThemeModePreference) -> Unit,
   onSelectAccentPalette: (AccentPalettePreference) -> Unit,
   onSelectDisplayDensity: (DisplayDensityPreference) -> Unit,
-  onSelectSurfaceStyle: (SurfaceStylePreference) -> Unit,
   onToggleReduceMotion: (Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -95,7 +93,6 @@ fun AppearanceSettingsSheet(
   val haptics = LocalHapticFeedback.current
   val reduceMotion = LocalPulseFlowReduceMotion.current
   val density = LocalPulseFlowDensityMetrics.current
-  val surfaceTokens = LocalPulseFlowSurfaceTokens.current
   val coroutineScope = rememberCoroutineScope()
   val isDynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
@@ -112,17 +109,12 @@ fun AppearanceSettingsSheet(
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
-    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    containerColor = surfaceTokens.sheetContainerColor,
+    shape = PulseExpressiveShapeTokens.BottomSheetTop,
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .liquidGlassTopEdge(
-          surfaceTokens = surfaceTokens,
-          reduceMotion = reduceMotion,
-          rimColor = surfaceTokens.sheetRimTopColor,
-        )
         .verticalScroll(rememberScrollState())
         .padding(horizontal = if (density.isCompact) 20.dp else 24.dp)
         .padding(bottom = if (density.isCompact) 20.dp else 28.dp)
@@ -365,106 +357,15 @@ fun AppearanceSettingsSheet(
         )
       }
 
-      // 4. Kiểu bề mặt: Mặc định / Kính trong suốt
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Layers,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp),
-          )
-          Text(
-            text = "Kiểu bề mặt",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-        }
-        val surfaceOptions =
-          listOf(
-            SurfaceStylePreference.DEFAULT to "Mặc định",
-            SurfaceStylePreference.LIQUID_GLASS to "Kính trong suốt",
-          )
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-          surfaceOptions.forEachIndexed { index, (option, label) ->
-            val selected = appearance.surfaceStyle == option
-            val segInteraction = rememberPulseInteractionSource()
-            val activeBg by
-              animateColorAsState(
-                targetValue =
-                  if (surfaceTokens.isLiquidGlass) surfaceTokens.navPillContainerColor
-                  else MaterialTheme.colorScheme.secondaryContainer,
-                animationSpec = PulseMotion.smoothColorTween(180, reduceMotion = reduceMotion),
-                label = "surfaceBg_${option.name}",
-              )
-            val activeFg by
-              animateColorAsState(
-                targetValue = MaterialTheme.colorScheme.onSecondaryContainer,
-                animationSpec = PulseMotion.smoothColorTween(180, reduceMotion = reduceMotion),
-                label = "surfaceFg_${option.name}",
-              )
-            SegmentedButton(
-              selected = selected,
-              onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onSelectSurfaceStyle(option)
-              },
-              interactionSource = segInteraction,
-              shape = SegmentedButtonDefaults.itemShape(index = index, count = surfaceOptions.size),
-              colors =
-                SegmentedButtonDefaults.colors(
-                  activeContainerColor = activeBg,
-                  activeContentColor = activeFg,
-                ),
-              modifier = Modifier
-                .pulseSelectionButton(segInteraction, selected = selected)
-                .minimumInteractiveComponentSize()
-                .testTag("surface_style_${option.name.lowercase()}"),
-            ) {
-              Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-        }
-        Text(
-          text =
-            when {
-              appearance.surfaceStyle == SurfaceStylePreference.LIQUID_GLASS && reduceMotion ->
-                "Kính mờ dịu hòa sắc Material 3 đang tự giảm hiệu ứng ánh sắc để giữ chữ rõ khi Giảm chuyển động bật."
-              appearance.surfaceStyle == SurfaceStylePreference.LIQUID_GLASS ->
-                "Áp dụng lớp kính mờ hòa sắc Material 3 cho thanh điều hướng, sheet, nút nổi và đồng hồ tập trung."
-              else ->
-                "Bề mặt đặc chuẩn Material 3 Expressive, sắc nét và dịu mắt."
-            },
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-
-      // 5. Giảm chuyển động
+      // 4. Giảm chuyển động
       Surface(
-        shape = MaterialTheme.shapes.large,
-        color =
-          if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-          else MaterialTheme.colorScheme.surfaceContainer,
-        modifier =
-          Modifier.liquidGlassRim(
-            shape = MaterialTheme.shapes.large,
-            surfaceTokens = surfaceTokens,
-            reduceMotion = reduceMotion,
-          ),
+        shape = PulseExpressiveShapeTokens.CardSection,
+        color = MaterialTheme.colorScheme.surfaceContainer,
       ) {
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -487,7 +388,7 @@ fun AppearanceSettingsSheet(
                 color = MaterialTheme.colorScheme.onSurface,
               )
               Text(
-                text = "Tắt hiệu ứng sóng ở Focus Session Timer, ánh sắc nền kính và animation chuyển tiếp.",
+                text = "Tắt hiệu ứng sóng ở Focus Session Timer và animation chuyển tiếp.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -499,7 +400,16 @@ fun AppearanceSettingsSheet(
               haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               onToggleReduceMotion(checked)
             },
-            modifier = Modifier.testTag("reduce_motion_switch"),
+            thumbContent = {
+              Icon(
+                imageVector = if (appearance.reduceMotion) Icons.Rounded.Check else Icons.Rounded.Close,
+                contentDescription = null,
+                modifier = Modifier.size(SwitchDefaults.IconSize),
+              )
+            },
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("reduce_motion_switch"),
           )
         }
       }
@@ -516,6 +426,7 @@ fun AppearanceSettingsSheet(
         interactionSource = doneInteraction,
         modifier = Modifier
           .fillMaxWidth()
+          .heightIn(min = 48.dp)
           .pulsePrimaryAction(doneInteraction)
           .minimumInteractiveComponentSize()
           .testTag("appearance_settings_done_button"),
@@ -543,13 +454,8 @@ private fun PaletteOptionCard(
   modifier: Modifier = Modifier,
 ) {
   val interactionSource = rememberPulseInteractionSource()
-  val surfaceTokens = LocalPulseFlowSurfaceTokens.current
-  val baseCardColor =
-    if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-    else MaterialTheme.colorScheme.surfaceContainer
-  val selectedCardColor =
-    if (surfaceTokens.isLiquidGlass) surfaceTokens.navPillContainerColor
-    else MaterialTheme.colorScheme.secondaryContainer
+  val baseCardColor = MaterialTheme.colorScheme.surfaceContainer
+  val selectedCardColor = MaterialTheme.colorScheme.secondaryContainer
   val bgColor by
     animateColorAsState(
       targetValue =
@@ -585,11 +491,6 @@ private fun PaletteOptionCard(
       if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
       else null,
     modifier = modifier
-      .liquidGlassRim(
-        shape = cardShape,
-        surfaceTokens = surfaceTokens,
-        reduceMotion = reduceMotion,
-      )
       .pulseSelectionButton(interactionSource, selected = selected)
       .minimumInteractiveComponentSize()
       .semantics {

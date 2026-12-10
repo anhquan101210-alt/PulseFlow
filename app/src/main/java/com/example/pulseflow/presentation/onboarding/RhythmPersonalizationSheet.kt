@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -34,7 +35,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Remove
@@ -56,6 +59,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -67,6 +71,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,15 +88,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.pulseflow.presentation.design.PulseMotion
 import com.example.pulseflow.presentation.design.formatMinutesTime
-import com.example.pulseflow.presentation.design.liquidGlassRim
-import com.example.pulseflow.presentation.design.liquidGlassTopEdge
 import com.example.pulseflow.presentation.design.pulsePrimaryAction
 import com.example.pulseflow.presentation.design.pulseSelectionButton
 import com.example.pulseflow.presentation.design.pulseSubtleSecondaryAction
 import com.example.pulseflow.presentation.design.rememberPulseInteractionSource
 import com.example.ui.theme.LocalPulseFlowDensityMetrics
 import com.example.ui.theme.LocalPulseFlowReduceMotion
-import com.example.ui.theme.LocalPulseFlowSurfaceTokens
+import com.example.ui.theme.PulseExpressiveShapeTokens
 import com.pulseflow.core.model.BiologicalSex
 import com.pulseflow.core.model.Chronotype
 import com.pulseflow.core.model.UserPreferences
@@ -120,12 +123,7 @@ fun RhythmPersonalizationSheet(
   val haptics = LocalHapticFeedback.current
   val reduceMotion = LocalPulseFlowReduceMotion.current
   val density = LocalPulseFlowDensityMetrics.current
-  val surfaceTokens = LocalPulseFlowSurfaceTokens.current
   val coroutineScope = rememberCoroutineScope()
-  val outerDensity = LocalDensity.current
-  val outerImeBottom = WindowInsets.ime.getBottom(outerDensity)
-  var sheetImeBottom by remember { mutableIntStateOf(0) }
-  val isImeVisible = sheetImeBottom > 0 || outerImeBottom > 0
 
   fun smoothDismiss() {
     if (reduceMotion) {
@@ -180,32 +178,27 @@ fun RhythmPersonalizationSheet(
       if (canDismiss) onDismiss()
     },
     sheetState = sheetState,
-    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = canDismiss && !isImeVisible),
-    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    containerColor = surfaceTokens.sheetContainerColor,
+    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+    shape = PulseExpressiveShapeTokens.BottomSheetTop,
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
   ) {
     val sheetDensity = LocalDensity.current
     val sheetFocusManager = LocalFocusManager.current
     val sheetKeyboardController = LocalSoftwareKeyboardController.current
-    val currentImeBottom = WindowInsets.ime.getBottom(sheetDensity)
-    LaunchedEffect(currentImeBottom) {
-      sheetImeBottom = currentImeBottom
-    }
-    val isSheetImeVisible = currentImeBottom > 0 || outerImeBottom > 0
+    val isKeyboardOpen by rememberUpdatedState(WindowInsets.ime.getBottom(sheetDensity) > 0)
 
-    BackHandler(enabled = isSheetImeVisible) {
-      sheetFocusManager.clearFocus(force = true)
-      sheetKeyboardController?.hide()
+    BackHandler(enabled = true) {
+      if (isKeyboardOpen) {
+        sheetFocusManager.clearFocus(force = true)
+        sheetKeyboardController?.hide()
+      } else if (canDismiss) {
+        smoothDismiss()
+      }
     }
 
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .liquidGlassTopEdge(
-          surfaceTokens = surfaceTokens,
-          reduceMotion = reduceMotion,
-          rimColor = surfaceTokens.sheetRimTopColor,
-        )
         .imePadding()
         .verticalScroll(rememberScrollState())
         .animateContentSize(PulseMotion.settleSpatialSpring(reduceMotion = reduceMotion))
@@ -289,16 +282,8 @@ fun RhythmPersonalizationSheet(
 
       // 2. Khung buồn ngủ sau bữa trưa
       Surface(
-        shape = MaterialTheme.shapes.large,
-        color =
-          if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-          else MaterialTheme.colorScheme.surfaceContainer,
-        modifier =
-          Modifier.liquidGlassRim(
-            shape = MaterialTheme.shapes.large,
-            surfaceTokens = surfaceTokens,
-            reduceMotion = reduceMotion,
-          ),
+        shape = PulseExpressiveShapeTokens.CardSection,
+        color = MaterialTheme.colorScheme.surfaceContainer,
       ) {
         Column(
           modifier = Modifier.padding(density.cardPadding),
@@ -335,7 +320,16 @@ fun RhythmPersonalizationSheet(
             Switch(
               checked = includeLowWindow,
               onCheckedChange = { includeLowWindow = it },
-              modifier = Modifier.testTag("post_lunch_low_switch"),
+              thumbContent = {
+                Icon(
+                  imageVector = if (includeLowWindow) Icons.Rounded.Check else Icons.Rounded.Close,
+                  contentDescription = null,
+                  modifier = Modifier.size(SwitchDefaults.IconSize),
+                )
+              },
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("post_lunch_low_switch"),
             )
           }
 
@@ -499,16 +493,8 @@ fun RhythmPersonalizationSheet(
 
       // 4. Hồ sơ sinh học (Tùy chọn)
       Surface(
-        shape = MaterialTheme.shapes.large,
-        color =
-          if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-          else MaterialTheme.colorScheme.surfaceContainer,
-        modifier =
-          Modifier.liquidGlassRim(
-            shape = MaterialTheme.shapes.large,
-            surfaceTokens = surfaceTokens,
-            reduceMotion = reduceMotion,
-          ),
+        shape = PulseExpressiveShapeTokens.CardSection,
+        color = MaterialTheme.colorScheme.surfaceContainer,
       ) {
         Column(
           modifier = Modifier.padding(density.cardPadding),
@@ -735,6 +721,7 @@ fun RhythmPersonalizationSheet(
           },
           interactionSource = confirmInteraction,
           modifier = Modifier
+            .heightIn(min = 48.dp)
             .pulsePrimaryAction(confirmInteraction, enabled = canSave)
             .minimumInteractiveComponentSize()
             .testTag("onboarding_confirm_button"),
@@ -758,19 +745,9 @@ private fun TimeStepperRow(
   onDecrease: () -> Unit,
   onIncrease: () -> Unit,
 ) {
-  val surfaceTokens = LocalPulseFlowSurfaceTokens.current
-  val reduceMotion = LocalPulseFlowReduceMotion.current
   Surface(
     shape = MaterialTheme.shapes.medium,
-    color =
-      if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-      else MaterialTheme.colorScheme.surfaceContainer,
-    modifier =
-      Modifier.liquidGlassRim(
-        shape = MaterialTheme.shapes.medium,
-        surfaceTokens = surfaceTokens,
-        reduceMotion = reduceMotion,
-      ),
+    color = MaterialTheme.colorScheme.surfaceContainer,
   ) {
     Row(
       modifier = Modifier

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,9 +38,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LargeFloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -47,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -62,15 +65,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.pulseflow.presentation.PulseFlowUiState
+import com.example.pulseflow.presentation.design.ExpressiveOrganicShape
+import com.example.pulseflow.presentation.design.PulseEmptyStateCard
 import com.example.pulseflow.presentation.design.PulseMotion
 import com.example.pulseflow.presentation.design.TaskCardItem
-import com.example.pulseflow.presentation.design.matchesEnergyBand
+import com.example.pulseflow.presentation.design.animateExpressiveToggleRotation
+import com.example.pulseflow.presentation.design.expressiveInteractiveMorph
 import com.example.pulseflow.presentation.design.pulsePrimaryAction
-import com.example.pulseflow.presentation.design.pulseSelectionButton
 import com.example.pulseflow.presentation.design.pulseSubtleSecondaryAction
+import com.example.pulseflow.presentation.design.rememberExpressiveMorphShape
 import com.example.pulseflow.presentation.design.rememberPulseInteractionSource
 import com.example.ui.theme.LocalPulseFlowDensityMetrics
 import com.example.ui.theme.LocalPulseFlowReduceMotion
+import com.example.ui.theme.PulseExpressiveShapeTokens
 import com.pulseflow.core.model.EnergyBand
 import com.pulseflow.core.model.Task
 import com.pulseflow.core.model.TaskFilter
@@ -93,6 +100,7 @@ fun InboxScreen(
   onRequestDelete: (Task) -> Unit,
   onStartFocus: (Task) -> Unit,
   onRecoverMissed: (Task) -> Unit,
+  isTaskEditorOpen: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -109,18 +117,18 @@ fun InboxScreen(
           start = density.screenHorizontalPadding,
           end = density.screenHorizontalPadding,
           top = density.screenVerticalPadding,
-          bottom = 104.dp,
+          bottom = 124.dp,
         ),
       verticalArrangement = Arrangement.spacedBy(listSpacing),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      item(key = "inbox_header_section") {
+      item(key = "inbox_header_section", contentType = "inbox_header") {
         Column(
           modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 640.dp)
-            .padding(bottom = if (density.isCompact) 2.dp else 4.dp),
-          verticalArrangement = Arrangement.spacedBy(if (density.isCompact) 8.dp else 10.dp),
+            .padding(bottom = if (density.isCompact) 4.dp else 6.dp),
+          verticalArrangement = Arrangement.spacedBy(if (density.isCompact) 8.dp else 12.dp),
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -129,7 +137,7 @@ fun InboxScreen(
           ) {
             Text(
               text = stringResource(R.string.inbox_header),
-              style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+              style = MaterialTheme.typography.headlineLarge,
               color = MaterialTheme.colorScheme.onBackground,
               maxLines = 2,
               modifier = Modifier
@@ -143,8 +151,9 @@ fun InboxScreen(
                 onClick = { sortMenuExpanded = true },
                 interactionSource = sortInteraction,
                 shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 modifier = Modifier
+                  .heightIn(min = 48.dp)
                   .pulseSubtleSecondaryAction(sortInteraction, shape = CircleShape)
                   .minimumInteractiveComponentSize()
                   .testTag("sort_order_button"),
@@ -157,7 +166,7 @@ fun InboxScreen(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                   text = sortLabel(uiState.taskSortOrder),
-                  style = MaterialTheme.typography.labelMedium,
+                  style = MaterialTheme.typography.labelLarge,
                   softWrap = false,
                   maxLines = 1,
                 )
@@ -190,7 +199,7 @@ fun InboxScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             val chipColorSpec =
-              PulseMotion.smoothColorTween<Color>(160, reduceMotion = reduceMotion)
+              PulseMotion.smoothColor<Color>(reduceMotion = reduceMotion)
             val fitInteraction = rememberPulseInteractionSource()
             val fitContainerColor by
               animateColorAsState(
@@ -209,6 +218,15 @@ fun InboxScreen(
                 label = "fitNowChipFg",
               )
 
+            val fitMorphShape =
+              rememberExpressiveMorphShape(
+                selected = uiState.fitNowOnly,
+                unselectedRadius = 12.dp,
+                selectedRadius = 26.dp,
+                label = "fitNowMorphShape",
+                reduceMotion = reduceMotion,
+              )
+
             FilterChip(
               selected = uiState.fitNowOnly,
               onClick = {
@@ -216,7 +234,7 @@ fun InboxScreen(
                 onToggleFitNow()
               },
               interactionSource = fitInteraction,
-              shape = CircleShape,
+              shape = fitMorphShape.shape,
               leadingIcon = {
                 Icon(
                   imageVector = Icons.Rounded.Bolt,
@@ -241,7 +259,12 @@ fun InboxScreen(
                   selectedLeadingIconColor = fitContentColor,
                 ),
               modifier = Modifier
-                .pulseSelectionButton(fitInteraction, selected = uiState.fitNowOnly)
+                .expressiveInteractiveMorph(
+                  interactionSource = fitInteraction,
+                  selected = uiState.fitNowOnly,
+                  selectedScale = 1.035f,
+                  pressedScale = 0.935f,
+                )
                 .minimumInteractiveComponentSize()
                 .testTag("filter_chip_fit_now"),
             )
@@ -273,6 +296,14 @@ fun InboxScreen(
                   animationSpec = chipColorSpec,
                   label = "filterChipFg_${filter.name}",
                 )
+              val chipMorphShape =
+                rememberExpressiveMorphShape(
+                  selected = isSelected,
+                  unselectedRadius = 12.dp,
+                  selectedRadius = 26.dp,
+                  label = "filterChipMorph_${filter.name}",
+                  reduceMotion = reduceMotion,
+                )
               FilterChip(
                 selected = isSelected,
                 onClick = {
@@ -280,7 +311,7 @@ fun InboxScreen(
                   onSelectFilter(filter)
                 },
                 interactionSource = chipInteraction,
-                shape = CircleShape,
+                shape = chipMorphShape.shape,
                 label = {
                   Text(
                     text = label,
@@ -296,7 +327,12 @@ fun InboxScreen(
                     selectedLabelColor = chipFg,
                   ),
                 modifier = Modifier
-                  .pulseSelectionButton(chipInteraction, selected = isSelected)
+                  .expressiveInteractiveMorph(
+                    interactionSource = chipInteraction,
+                    selected = isSelected,
+                    selectedScale = 1.035f,
+                    pressedScale = 0.935f,
+                  )
                   .minimumInteractiveComponentSize()
                   .testTag("filter_chip_${filter.name.lowercase()}"),
               )
@@ -367,73 +403,63 @@ fun InboxScreen(
         }
       }
 
-      if (uiState.visibleTasks.isEmpty()) {
-        item(key = "inbox_empty_state") {
-          val isFilteredEmpty =
+      if (uiState.visibleTaskItems.isEmpty()) {
+        item(key = "inbox_empty_state", contentType = "empty_state") {
+          val isFilteredEmpty by
             remember(uiState.allTasks, uiState.fitNowOnly, uiState.taskFilter) {
-              uiState.allTasks.isNotEmpty() && (uiState.fitNowOnly || uiState.taskFilter != TaskFilter.ALL)
-            }
-          Surface(
-            modifier = Modifier
-              .fillMaxWidth()
-              .widthIn(max = 640.dp)
-              .testTag("inbox_empty_state"),
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-          ) {
-            Column(
-              modifier = Modifier.padding(density.cardPadding),
-              verticalArrangement = Arrangement.spacedBy(density.cardInnerSpacing),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Inbox,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-              )
-              Text(
-                text =
-                  when {
-                    uiState.allTasks.isEmpty() -> stringResource(R.string.inbox_empty_title)
-                    uiState.fitNowOnly -> "Chưa có việc hợp nhịp lúc này"
-                    uiState.taskFilter == TaskFilter.ACTIVE -> "Đã xong hết việc hiện có"
-                    else -> "Chưa có việc nào hoàn thành"
-                  },
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              Text(
-                text =
-                  if (isFilteredEmpty) {
-                    "Mở toàn bộ danh sách hoặc chọn gợi ý nhẹ bên dưới."
-                  } else {
-                    "Chạm nút + ở góc dưới bên phải để tạo nhiệm vụ mới."
-                  },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              if (isFilteredEmpty) {
-                Spacer(modifier = Modifier.height(2.dp))
-                val showAllInteraction = rememberPulseInteractionSource()
-                OutlinedButton(
-                  onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onShowAllTasks()
-                  },
-                  shape = CircleShape,
-                  interactionSource = showAllInteraction,
-                  modifier = Modifier
-                    .pulseSubtleSecondaryAction(showAllInteraction, shape = CircleShape)
-                    .minimumInteractiveComponentSize()
-                    .testTag("inbox_show_all_button"),
-                ) {
-                  Text("Xem tất cả")
-                }
+              derivedStateOf {
+                uiState.allTasks.isNotEmpty() && (uiState.fitNowOnly || uiState.taskFilter != TaskFilter.ALL)
               }
             }
-          }
+          PulseEmptyStateCard(
+            icon = Icons.Rounded.Inbox,
+            title =
+              when {
+                uiState.allTasks.isEmpty() -> stringResource(R.string.inbox_empty_title)
+                uiState.fitNowOnly -> "Chưa có việc hợp nhịp lúc này"
+                uiState.taskFilter == TaskFilter.ACTIVE -> "Đã xong hết việc hiện có"
+                else -> "Chưa có việc nào hoàn thành"
+              },
+            body =
+              if (isFilteredEmpty) {
+                "Mở toàn bộ danh sách hoặc chọn gợi ý nhẹ bên dưới."
+              } else {
+                "Chạm nút + ở góc dưới bên phải để tạo nhiệm vụ mới."
+              },
+            shape = ExpressiveOrganicShape.SoftScallopShape,
+            modifier = Modifier
+              .widthIn(max = 640.dp)
+              .testTag("inbox_empty_state"),
+            action =
+              if (isFilteredEmpty) {
+                {
+                  val showAllInteraction = rememberPulseInteractionSource()
+                  OutlinedButton(
+                    onClick = {
+                      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      onShowAllTasks()
+                    },
+                    shape = CircleShape,
+                    interactionSource = showAllInteraction,
+                    modifier = Modifier
+                      .heightIn(min = 48.dp)
+                      .pulseSubtleSecondaryAction(showAllInteraction, shape = CircleShape)
+                      .minimumInteractiveComponentSize()
+                      .testTag("inbox_show_all_button"),
+                  ) {
+                    Text(
+                      text = "Xem tất cả",
+                      style = MaterialTheme.typography.labelLarge,
+                    )
+                  }
+                }
+              } else {
+                null
+              },
+          )
         }
-        if (uiState.fitNowOnly && uiState.fitNowFallbackTasks.isNotEmpty()) {
-          item(key = "fit_now_fallback_header") {
+        if (uiState.fitNowOnly && uiState.fitNowFallbackItems.isNotEmpty()) {
+          item(key = "fit_now_fallback_header", contentType = "section_header") {
             Column(
               modifier = Modifier
                 .fillMaxWidth()
@@ -455,9 +481,11 @@ fun InboxScreen(
             }
           }
           items(
-            items = uiState.fitNowFallbackTasks,
-            key = { "fallback_${it.id}" },
-          ) { task ->
+            items = uiState.fitNowFallbackItems,
+            key = { "fallback_${it.task.id}" },
+            contentType = { "task_card" },
+          ) { item ->
+            val task = item.task
             Box(
               modifier =
                 if (reduceMotion) {
@@ -475,16 +503,16 @@ fun InboxScreen(
             ) {
               TaskCardItem(
                 task = task,
-                urgency = uiState.urgencyFor(task),
+                urgency = item.urgency,
                 onToggleComplete = { onToggleComplete(task) },
                 onEdit = { onEditTask(task) },
                 onPostponeTomorrow = { onPostponeTomorrow(task) },
                 onRequestDelete = { onRequestDelete(task) },
                 onSwipeComplete = { onSwipeComplete(task) },
-                onSwipeLeftAction = { (onSwipeLeftAction ?: onRequestDelete)(task) },
+                onSwipeLeftAction = { (onSwipeLeftAction ?: onPostponeTomorrow)(task) },
                 onStartFocus = { onStartFocus(task) },
                 onRecoverMissed = { onRecoverMissed(task) },
-                isFitNow = task.matchesEnergyBand(uiState.currentEnergyBand),
+                isFitNow = item.isFitNow,
                 modifier = Modifier.widthIn(max = 640.dp),
               )
             }
@@ -492,9 +520,11 @@ fun InboxScreen(
         }
       } else {
         items(
-          items = uiState.visibleTasks,
-          key = { it.id },
-        ) { task ->
+          items = uiState.visibleTaskItems,
+          key = { it.task.id },
+          contentType = { "task_card" },
+        ) { item ->
+          val task = item.task
           Box(
             modifier =
               if (reduceMotion) {
@@ -512,16 +542,16 @@ fun InboxScreen(
           ) {
             TaskCardItem(
               task = task,
-              urgency = uiState.urgencyFor(task),
+              urgency = item.urgency,
               onToggleComplete = { onToggleComplete(task) },
               onEdit = { onEditTask(task) },
               onPostponeTomorrow = { onPostponeTomorrow(task) },
               onRequestDelete = { onRequestDelete(task) },
               onSwipeComplete = { onSwipeComplete(task) },
-              onSwipeLeftAction = { (onSwipeLeftAction ?: onRequestDelete)(task) },
+              onSwipeLeftAction = { (onSwipeLeftAction ?: onPostponeTomorrow)(task) },
               onStartFocus = { onStartFocus(task) },
               onRecoverMissed = { onRecoverMissed(task) },
-              isFitNow = task.matchesEnergyBand(uiState.currentEnergyBand),
+              isFitNow = item.isFitNow,
               modifier = Modifier.widthIn(max = 640.dp),
             )
           }
@@ -530,20 +560,34 @@ fun InboxScreen(
     }
 
     val fabInteraction = rememberPulseInteractionSource()
-    FloatingActionButton(
+    val fabMorphShape =
+      rememberExpressiveMorphShape(
+        selected = isTaskEditorOpen,
+        unselectedRadius = 26.dp,
+        selectedRadius = 42.dp,
+        label = "inboxFabMorph",
+        reduceMotion = reduceMotion,
+      )
+    val fabIconRotation =
+      animateExpressiveToggleRotation(
+        expanded = isTaskEditorOpen,
+        expandedDegrees = 45f,
+        label = "inboxFabRotation",
+        reduceMotion = reduceMotion,
+      )
+    LargeFloatingActionButton(
       onClick = {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         onAddTask()
       },
       interactionSource = fabInteraction,
-      shape = CircleShape,
-      containerColor = MaterialTheme.colorScheme.primary,
-      contentColor = MaterialTheme.colorScheme.onPrimary,
+      shape = fabMorphShape.shape,
+      containerColor = MaterialTheme.colorScheme.primaryContainer,
+      contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
       elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
       modifier = Modifier
         .align(Alignment.BottomEnd)
         .padding(end = 20.dp, bottom = 20.dp)
-        .size(64.dp)
         .minimumInteractiveComponentSize()
         .pulsePrimaryAction(fabInteraction)
         .testTag("inbox_add_fab"),
@@ -551,7 +595,11 @@ fun InboxScreen(
       Icon(
         imageVector = Icons.Rounded.Add,
         contentDescription = stringResource(R.string.inbox_add_fab),
-        modifier = Modifier.size(30.dp),
+        modifier = Modifier
+          .size(32.dp)
+          .graphicsLayer {
+            rotationZ = fabIconRotation.value
+          },
       )
     }
   }

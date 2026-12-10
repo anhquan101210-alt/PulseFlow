@@ -131,6 +131,8 @@ data class UserPreferences(
   val checkInSampleCount: Int = 0,
   val focusSampleCount: Int = 0,
   val lastObservedTimestampMillis: Long? = null,
+  val lastDeepFocusEndedAtMillis: Long? = null,
+  val lastDeepFocusDurationMinutes: Int = 0,
 ) {
   val totalObservedSamples: Int
     get() = (checkInSampleCount + focusSampleCount).coerceAtLeast(0)
@@ -153,6 +155,7 @@ data class UserPreferences(
     const val DEFAULT_LOW_START_MINUTES = 13 * 60
     const val DEFAULT_LOW_END_MINUTES = 14 * 60 + 30
     const val DEFAULT_LOW_DURATION_MINUTES = 90
+    const val PRE_SLEEP_WIND_DOWN_MINUTES = 60
     const val MIN_AGE_YEARS = 13
     const val MAX_AGE_YEARS = 100
 

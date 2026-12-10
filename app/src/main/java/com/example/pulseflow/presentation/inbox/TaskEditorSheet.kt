@@ -45,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -69,6 +70,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -83,6 +85,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +100,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.R
@@ -105,8 +109,6 @@ import com.example.pulseflow.presentation.TaskEditorState
 import com.example.pulseflow.data.time.SystemDateTimeFormatter
 import com.example.pulseflow.presentation.design.PulseMotion
 import com.example.pulseflow.presentation.design.cognitiveLoadStyle
-import com.example.pulseflow.presentation.design.liquidGlassRim
-import com.example.pulseflow.presentation.design.liquidGlassTopEdge
 import com.example.pulseflow.presentation.design.pulsePrimaryAction
 import com.example.pulseflow.presentation.design.pulseSelectionButton
 import com.example.pulseflow.presentation.design.pulseSubtleSecondaryAction
@@ -114,7 +116,7 @@ import com.example.pulseflow.presentation.design.rememberPulseInteractionSource
 import com.example.pulseflow.presentation.design.taskPriorityStyle
 import com.example.ui.theme.LocalPulseFlowDensityMetrics
 import com.example.ui.theme.LocalPulseFlowReduceMotion
-import com.example.ui.theme.LocalPulseFlowSurfaceTokens
+import com.example.ui.theme.PulseExpressiveShapeTokens
 import com.pulseflow.core.model.CognitiveLoad
 import com.pulseflow.core.model.DurationPreset
 import com.pulseflow.core.model.ReminderOffsetType
@@ -148,14 +150,9 @@ fun TaskEditorSheet(
   val haptics = LocalHapticFeedback.current
   val reduceMotion = LocalPulseFlowReduceMotion.current
   val density = LocalPulseFlowDensityMetrics.current
-  val surfaceTokens = LocalPulseFlowSurfaceTokens.current
   val coroutineScope = rememberCoroutineScope()
   val existing = editorState.existingTask
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  val outerDensity = LocalDensity.current
-  val outerImeBottom = WindowInsets.ime.getBottom(outerDensity)
-  var sheetImeBottom by remember { mutableIntStateOf(0) }
-  val isImeVisible = sheetImeBottom > 0 || outerImeBottom > 0
 
   fun smoothDismiss() {
     if (reduceMotion) {
@@ -219,32 +216,27 @@ fun TaskEditorSheet(
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
-    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !isImeVisible),
-    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    containerColor = surfaceTokens.sheetContainerColor,
+    properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
+    shape = PulseExpressiveShapeTokens.BottomSheetTop,
+    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
   ) {
     val sheetDensity = LocalDensity.current
     val sheetFocusManager = LocalFocusManager.current
     val sheetKeyboardController = LocalSoftwareKeyboardController.current
-    val currentImeBottom = WindowInsets.ime.getBottom(sheetDensity)
-    LaunchedEffect(currentImeBottom) {
-      sheetImeBottom = currentImeBottom
-    }
-    val isSheetImeVisible = currentImeBottom > 0 || outerImeBottom > 0
+    val isKeyboardOpen by rememberUpdatedState(WindowInsets.ime.getBottom(sheetDensity) > 0)
 
-    BackHandler(enabled = isSheetImeVisible) {
-      sheetFocusManager.clearFocus(force = true)
-      sheetKeyboardController?.hide()
+    BackHandler(enabled = true) {
+      if (isKeyboardOpen) {
+        sheetFocusManager.clearFocus(force = true)
+        sheetKeyboardController?.hide()
+      } else {
+        smoothDismiss()
+      }
     }
 
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .liquidGlassTopEdge(
-          surfaceTokens = surfaceTokens,
-          reduceMotion = reduceMotion,
-          rimColor = surfaceTokens.sheetRimTopColor,
-        )
         .imePadding()
         .verticalScroll(rememberScrollState())
         .animateContentSize(PulseMotion.settleSpatialSpring(reduceMotion = reduceMotion))
@@ -558,16 +550,9 @@ fun TaskEditorSheet(
         },
         interactionSource = moreToggleInteraction,
         shape = MaterialTheme.shapes.large,
-        color =
-          if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-          else MaterialTheme.colorScheme.surfaceContainer,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier
           .fillMaxWidth()
-          .liquidGlassRim(
-            shape = MaterialTheme.shapes.large,
-            surfaceTokens = surfaceTokens,
-            reduceMotion = reduceMotion,
-          )
           .pulseSubtleSecondaryAction(moreToggleInteraction, shape = MaterialTheme.shapes.large)
           .minimumInteractiveComponentSize()
           .testTag("task_editor_more_options_toggle"),
@@ -694,15 +679,7 @@ fun TaskEditorSheet(
           // Deadline selector
           Surface(
             shape = MaterialTheme.shapes.large,
-            color =
-              if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-              else MaterialTheme.colorScheme.surfaceContainer,
-            modifier =
-              Modifier.liquidGlassRim(
-                shape = MaterialTheme.shapes.large,
-                surfaceTokens = surfaceTokens,
-                reduceMotion = reduceMotion,
-              ),
+            color = MaterialTheme.colorScheme.surfaceContainer,
           ) {
             Column(
               modifier = Modifier
@@ -735,7 +712,16 @@ fun TaskEditorSheet(
                     hasDeadline = it
                     onClearError()
                   },
-                  modifier = Modifier.testTag("deadline_toggle_switch"),
+                  thumbContent = {
+                    Icon(
+                      imageVector = if (hasDeadline) Icons.Rounded.Check else Icons.Rounded.Close,
+                      contentDescription = null,
+                      modifier = Modifier.size(SwitchDefaults.IconSize),
+                    )
+                  },
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("deadline_toggle_switch"),
                 )
               }
 
@@ -790,15 +776,7 @@ fun TaskEditorSheet(
           // Local Offline Reminder configuration
           Surface(
             shape = MaterialTheme.shapes.large,
-            color =
-              if (surfaceTokens.isLiquidGlass) surfaceTokens.elevatedCardColor
-              else MaterialTheme.colorScheme.surfaceContainer,
-            modifier =
-              Modifier.liquidGlassRim(
-                shape = MaterialTheme.shapes.large,
-                surfaceTokens = surfaceTokens,
-                reduceMotion = reduceMotion,
-              ),
+            color = MaterialTheme.colorScheme.surfaceContainer,
           ) {
             Column(
               modifier = Modifier
@@ -840,7 +818,16 @@ fun TaskEditorSheet(
                     reminderEnabled = enabled
                     onClearError()
                   },
-                  modifier = Modifier.testTag("reminder_toggle_switch"),
+                  thumbContent = {
+                    Icon(
+                      imageVector = if (reminderEnabled) Icons.Rounded.Check else Icons.Rounded.Close,
+                      contentDescription = null,
+                      modifier = Modifier.size(SwitchDefaults.IconSize),
+                    )
+                  },
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("reminder_toggle_switch"),
                 )
               }
 
@@ -1064,6 +1051,7 @@ fun TaskEditorSheet(
     val datePickerState = rememberDatePickerState(initialSelectedDateMillis = toUtcDateMillis(deadlineMillis))
     DatePickerDialog(
       onDismissRequest = { showDatePicker = false },
+      properties = DialogProperties(dismissOnBackPress = false, usePlatformDefaultWidth = false),
       confirmButton = {
         TextButton(
           onClick = {
@@ -1081,6 +1069,19 @@ fun TaskEditorSheet(
         TextButton(onClick = { showDatePicker = false }) { Text("Đóng") }
       },
     ) {
+      val dialogDensity = LocalDensity.current
+      val dialogFocusManager = LocalFocusManager.current
+      val dialogKeyboardController = LocalSoftwareKeyboardController.current
+      val isDialogKeyboardOpen by rememberUpdatedState(WindowInsets.ime.getBottom(dialogDensity) > 0)
+
+      BackHandler(enabled = true) {
+        if (isDialogKeyboardOpen) {
+          dialogFocusManager.clearFocus(force = true)
+          dialogKeyboardController?.hide()
+        } else {
+          showDatePicker = false
+        }
+      }
       DatePicker(state = datePickerState)
     }
   }
@@ -1096,7 +1097,7 @@ fun TaskEditorSheet(
       )
     AlertDialog(
       onDismissRequest = { showTimePicker = false },
-      containerColor = surfaceTokens.dialogContainerColor,
+      containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
       title = { Text("Chọn giờ hạn chót") },
       text = {
         Box(

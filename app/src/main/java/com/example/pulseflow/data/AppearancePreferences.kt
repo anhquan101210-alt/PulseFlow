@@ -35,21 +35,10 @@ enum class DisplayDensityPreference {
   }
 }
 
-enum class SurfaceStylePreference {
-  DEFAULT,
-  LIQUID_GLASS;
-
-  companion object {
-    fun fromStorageName(raw: String?): SurfaceStylePreference =
-      entries.firstOrNull { it.name == raw } ?: DEFAULT
-  }
-}
-
 @Immutable
 data class AppearancePreferences(
   val themeMode: ThemeModePreference = ThemeModePreference.SYSTEM,
   val accentPalette: AccentPalettePreference = AccentPalettePreference.EXPRESSIVE_PURPLE,
   val displayDensity: DisplayDensityPreference = DisplayDensityPreference.COMFORTABLE,
-  val surfaceStyle: SurfaceStylePreference = SurfaceStylePreference.DEFAULT,
   val reduceMotion: Boolean = false,
 )

@@ -44,6 +44,8 @@ data class BackupPreferencesDto(
   val checkInSampleCount: Int = 0,
   val focusSampleCount: Int = 0,
   val lastObservedTimestampMillis: Long? = null,
+  val lastDeepFocusEndedAtMillis: Long? = null,
+  val lastDeepFocusDurationMinutes: Int = 0,
 )
 
 @Serializable
@@ -123,6 +125,8 @@ object PulseFlowBackupSerializer {
             checkInSampleCount = preferences.checkInSampleCount,
             focusSampleCount = preferences.focusSampleCount,
             lastObservedTimestampMillis = preferences.lastObservedTimestampMillis,
+            lastDeepFocusEndedAtMillis = preferences.lastDeepFocusEndedAtMillis,
+            lastDeepFocusDurationMinutes = preferences.lastDeepFocusDurationMinutes,
           ),
         tasks =
           tasks.map { task ->
@@ -267,6 +271,8 @@ object PulseFlowBackupSerializer {
     }
     if (dto.checkInSampleCount < 0 || dto.focusSampleCount < 0) return null
     if (dto.lastObservedTimestampMillis != null && dto.lastObservedTimestampMillis <= 0L) return null
+    if (dto.lastDeepFocusEndedAtMillis != null && dto.lastDeepFocusEndedAtMillis <= 0L) return null
+    if (dto.lastDeepFocusDurationMinutes < 0) return null
 
     return UserPreferences(
       wakeMinutesFromMidnight = dto.wakeMinutesFromMidnight,
@@ -281,6 +287,8 @@ object PulseFlowBackupSerializer {
       checkInSampleCount = dto.checkInSampleCount,
       focusSampleCount = dto.focusSampleCount,
       lastObservedTimestampMillis = dto.lastObservedTimestampMillis,
+      lastDeepFocusEndedAtMillis = dto.lastDeepFocusEndedAtMillis,
+      lastDeepFocusDurationMinutes = dto.lastDeepFocusDurationMinutes,
     )
   }
 

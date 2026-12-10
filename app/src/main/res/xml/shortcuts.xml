@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_checkin"
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_checkin"
+        android:shortcutShortLabel="@string/shortcut_checkin_short"
+        android:shortcutLongLabel="@string/shortcut_checkin_long">
+        <intent
+            android:action="com.example.pulseflow.shortcut.CHECKIN"
+            android:targetPackage="com.aistudio.pulseflow.k9m4x2"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_quick_focus"
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_play"
+        android:shortcutShortLabel="@string/shortcut_quick_focus_short"
+        android:shortcutLongLabel="@string/shortcut_quick_focus_long">
+        <intent
+            android:action="com.example.pulseflow.shortcut.QUICK_FOCUS"
+            android:targetPackage="com.aistudio.pulseflow.k9m4x2"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_add_task"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_add"
+        android:shortcutShortLabel="@string/shortcut_add_task_short"
+        android:shortcutLongLabel="@string/shortcut_add_task_long">
+        <intent
+            android:action="com.example.pulseflow.shortcut.ADD_TASK"
+            android:targetPackage="com.aistudio.pulseflow.k9m4x2"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

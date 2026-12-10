@@ -138,4 +138,62 @@ class FocusSessionPersistenceTest {
     assertEquals(0, recovery.remainingSeconds)
     assertFalse(recovery.expiredWhileAway)
   }
+
+  @Test
+  fun decodeOrNull_preservesCompletionNotifiedAndDefaultsMissingFieldToFalse() {
+    val legacyJson =
+      """{"taskId":"t1","suggestedMinutes":25,"plannedMinutes":25,"timerMode":"COUNTDOWN","isPaused":false,"startedAtMillis":1765000000000,"accumulatedElapsedMillis":0,"energyBandAtStart":"PEAK","showOutcomePicker":false}"""
+    val decodedLegacy = FocusSessionSnapshotSerializer.decodeOrNull(legacyJson)
+    assertNotNull(decodedLegacy)
+    assertFalse(decodedLegacy!!.completionNotified)
+
+    val notifiedSnapshot = decodedLegacy.copy(completionNotified = true)
+    val decodedNotified =
+      FocusSessionSnapshotSerializer.decodeOrNull(
+        FocusSessionSnapshotSerializer.encode(notifiedSnapshot),
+      )
+    assertNotNull(decodedNotified)
+    assertTrue(decodedNotified!!.completionNotified)
+  }
+
+  @Test
+  fun computeElapsedMillis_prefersMonotonicElapsedRealtimeWhenSameBootAndFallsBackOtherwise() {
+    val snapshot =
+      PersistedFocusSessionSnapshot(
+        taskId = "t-monotonic",
+        suggestedMinutes = 25,
+        plannedMinutes = 25,
+        timerMode = FocusTimerMode.COUNTDOWN.name,
+        isPaused = false,
+        startedAtMillis = 1_765_000_000_000L,
+        accumulatedElapsedMillis = 60_000L,
+        activeSegmentStartedAtMillis = 1_765_000_100_000L,
+        energyBandAtStart = EnergyBand.PEAK.name,
+        activeSegmentElapsedRealtimeMillis = 500_000L,
+        syncRevision = 4L,
+      )
+
+    // System wall-clock jumped backward, but monotonic elapsedRealtime advanced +90s
+    val monotonicElapsed =
+      FocusSessionSnapshotSerializer.computeElapsedMillis(
+        snapshot = snapshot,
+        nowWallMillis = 1_765_000_050_000L,
+        nowElapsedRealtimeMillis = 590_000L,
+      )
+    assertEquals(150_000L, monotonicElapsed)
+
+    // Simulated reboot where elapsedRealtime reset below stored segment realtime -> fallback to wall clock
+    val rebootFallbackElapsed =
+      FocusSessionSnapshotSerializer.computeElapsedMillis(
+        snapshot = snapshot,
+        nowWallMillis = 1_765_000_220_000L,
+        nowElapsedRealtimeMillis = 12_000L,
+      )
+    assertEquals(180_000L, rebootFallbackElapsed)
+
+    val roundTrip =
+      FocusSessionSnapshotSerializer.decodeOrNull(FocusSessionSnapshotSerializer.encode(snapshot))
+    assertEquals(4L, roundTrip?.syncRevision)
+    assertEquals(500_000L, roundTrip?.activeSegmentElapsedRealtimeMillis)
+  }
 }

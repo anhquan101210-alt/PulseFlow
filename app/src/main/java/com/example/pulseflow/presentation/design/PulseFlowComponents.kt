@@ -7,16 +7,10 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,10 +18,14 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +57,8 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +83,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -99,10 +101,12 @@ import com.example.pulseflow.data.time.SystemDateTimeFormatter
 import com.example.ui.theme.LocalPulseFlowDensityMetrics
 import com.example.ui.theme.LocalPulseFlowReduceMotion
 import com.example.ui.theme.LocalPulseFlowSemanticColors
+import com.example.ui.theme.PulseExpressiveShapeTokens
 import com.example.ui.theme.PulseTabularTypography
 import com.pulseflow.core.model.EnergyBand
 import com.pulseflow.core.model.EnergyProfileSlot
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val CHART_AXIS_TICKS = listOf("00:00", "06:00", "12:00", "18:00", "24:00")
 
@@ -146,13 +150,13 @@ fun EnergyBandPill(
   val animatedContainer by
     animateColorAsState(
       targetValue = containerColor,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "energyPillContainer",
     )
   val animatedContent by
     animateColorAsState(
       targetValue = contentColor,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "energyPillContent",
     )
 
@@ -178,13 +182,15 @@ fun EnergyBandPill(
         contentColor = animatedContent,
         icon = icon,
         contentDescription = stringResource(R.string.cd_energy_icon),
-        size = if (densityMetrics.isCompact) 24.dp else 26.dp,
-        iconSize = if (densityMetrics.isCompact) 14.dp else 15.dp,
+        size = if (densityMetrics.isCompact) 26.dp else 28.dp,
+        iconSize = if (densityMetrics.isCompact) 14.dp else 16.dp,
       )
-      Spacer(modifier = Modifier.width(if (densityMetrics.isCompact) 6.dp else 8.dp))
+      Spacer(modifier = Modifier.width(if (densityMetrics.isCompact) 7.dp else 8.dp))
       Text(
         text = if (showDescription) "$label • $desc" else label,
-        style = MaterialTheme.typography.labelMedium,
+        style = MaterialTheme.typography.labelLarge,
+        maxLines = 1,
+        softWrap = false,
       )
     }
   }
@@ -235,92 +241,135 @@ fun EnergyCurveCard(
       }
     }
 
+  val coroutineScope = rememberCoroutineScope()
   var selectedSlotIndex by remember { mutableStateOf<Int?>(null) }
-  val curveReveal = remember { Animatable(if (reduceMotion) 1f else 0f) }
-  val curveRevealState = curveReveal.asState()
-  LaunchedEffect(profile.isNotEmpty(), reduceMotion) {
-    if (profile.isNotEmpty()) {
+  var isDraggingChart by remember { mutableStateOf(false) }
+  var isReturningToNow by remember { mutableStateOf(false) }
+  var activeChartJob by remember { mutableStateOf<Job?>(null) }
+  val cursorSlotAnim = remember { Animatable(clampedCurrentSlot.toFloat()) }
+  val latestReduceMotion by rememberUpdatedState(reduceMotion)
+  val latestClampedCurrentSlot by rememberUpdatedState(clampedCurrentSlot)
+
+  LaunchedEffect(clampedCurrentSlot, selectedSlotIndex, isDraggingChart, isReturningToNow, reduceMotion) {
+    if (!isDraggingChart && selectedSlotIndex == null && !isReturningToNow) {
+      val target = clampedCurrentSlot.toFloat()
       if (reduceMotion) {
-        curveReveal.snapTo(1f)
+        cursorSlotAnim.snapTo(target)
       } else {
-        curveReveal.animateTo(
-          targetValue = 1f,
-          animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        cursorSlotAnim.animateTo(
+          targetValue = target,
+          animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         )
       }
     }
   }
 
-  val staticHaloScale = 1.12f
-  val staticHaloAlpha = if (isDarkTheme) 0.20f else 0.16f
-  val haloScaleState: State<Float>?
-  val haloAlphaState: State<Float>?
-  if (reduceMotion || !isAnimationActive) {
-    haloScaleState = null
-    haloAlphaState = null
-  } else {
-    val pulseTransition = rememberInfiniteTransition(label = "nowMarkerPulse")
-    haloScaleState =
-      pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.42f,
-        animationSpec =
-          infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-          ),
-        label = "nowHaloScale",
+  val curveReveal = remember { Animatable(1f) }
+  val curveRevealState = curveReveal.asState()
+  LaunchedEffect(Unit) {
+    if (!reduceMotion) {
+      curveReveal.snapTo(0f)
+      curveReveal.animateTo(
+        targetValue = 1f,
+        animationSpec = PulseMotion.smoothSpatial(reduceMotion = false),
       )
-    haloAlphaState =
-      pulseTransition.animateFloat(
-        initialValue = if (isDarkTheme) 0.28f else 0.22f,
-        targetValue = 0.06f,
-        animationSpec =
-          infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-          ),
-        label = "nowHaloAlpha",
-      )
+    }
   }
 
-  val targetSelectedSlotFloat = (selectedSlotIndex ?: clampedCurrentSlot).toFloat()
-  val animatedSelectedSlotState =
-    animateFloatAsState(
-      targetValue = targetSelectedSlotFloat,
-      animationSpec = PulseMotion.crispEffectSpring(reduceMotion = reduceMotion),
-      label = "selectedSlotFloat",
+  val curvePointCount = (profile.size + 1).coerceAtLeast(2)
+  val fromEnergies = remember(profile.size) { FloatArray(curvePointCount) }
+  val toEnergies = remember(profile.size) { FloatArray(curvePointCount) }
+  val hasInitializedCurve = remember(profile.size) { booleanArrayOf(false) }
+  val curveMorphAnim = remember(profile.size) { Animatable(1f) }
+  LaunchedEffect(profile, reduceMotion) {
+    if (profile.isNotEmpty()) {
+      val currentProgress = curveMorphAnim.value.coerceIn(0f, 1f)
+      if (!hasInitializedCurve[0] || reduceMotion) {
+        for (i in profile.indices) {
+          val e = profile[i].predictedEnergy.coerceIn(0f, 1f)
+          fromEnergies[i] = e
+          toEnergies[i] = e
+        }
+        val wrapE = profile.first().predictedEnergy.coerceIn(0f, 1f)
+        fromEnergies[profile.size] = wrapE
+        toEnergies[profile.size] = wrapE
+        hasInitializedCurve[0] = true
+        curveMorphAnim.snapTo(1f)
+      } else {
+        var changed = false
+        for (i in profile.indices) {
+          val prev = fromEnergies[i] + (toEnergies[i] - fromEnergies[i]) * currentProgress
+          val next = profile[i].predictedEnergy.coerceIn(0f, 1f)
+          if (abs(next - toEnergies[i]) > 0.0005f) changed = true
+          fromEnergies[i] = prev
+          toEnergies[i] = next
+        }
+        val wrapPrev =
+          fromEnergies[profile.size] + (toEnergies[profile.size] - fromEnergies[profile.size]) * currentProgress
+        val wrapNext = profile.first().predictedEnergy.coerceIn(0f, 1f)
+        fromEnergies[profile.size] = wrapPrev
+        toEnergies[profile.size] = wrapNext
+        if (changed) {
+          curveMorphAnim.snapTo(0f)
+          curveMorphAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = PulseMotion.smoothSpatial(reduceMotion = false),
+          )
+        }
+      }
+    }
+  }
+
+  val haloPulse =
+    rememberAmbientPulseState(
+      active = isAnimationActive,
+      durationMillis = 2600,
+      innerMinScale = 1f,
+      innerMaxScale = 1.48f,
+      innerMinAlpha = 0.07f,
+      innerMaxAlpha = if (isDarkTheme) 0.32f else 0.26f,
+      outerMinScale = 1.1f,
+      outerMaxScale = 1.95f,
+      outerMinAlpha = 0.01f,
+      outerMaxAlpha = if (isDarkTheme) 0.18f else 0.14f,
+      staticScale = 1.12f,
+      staticAlpha = if (isDarkTheme) 0.20f else 0.16f,
+      reduceMotion = reduceMotion,
+      label = "nowMarkerPulse",
     )
+
   val selectedBand =
     selectedSlotIndex?.let { idx -> profile.getOrNull(idx)?.band } ?: currentBand
   val animatedSelectedBandColorState =
     animateColorAsState(
       targetValue = bandColorsFor(selectedBand, semantic).first,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "selectedBandColor",
     )
   val animatedCurrentBandColorState =
     animateColorAsState(
       targetValue = currentBandColor,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "currentBandColor",
     )
   val animatedCurrentBandContainerState =
     animateColorAsState(
       targetValue = currentBandContainer,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "currentBandContainer",
     )
   val animatedCurrentOnBandContainerState =
     animateColorAsState(
       targetValue = currentOnBandContainer,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "currentOnBandContainer",
     )
 
   val activeSelectionIdx = selectedSlotIndex?.takeIf { it in profile.indices }
   val displaySlot = activeSelectionIdx?.let { profile.getOrNull(it) } ?: currentSlot
   val displayBand = displaySlot?.band ?: currentBand
+  val displayEnergyPercent =
+    ((displaySlot?.predictedEnergy ?: 0.5f) * 100f).roundToInt().coerceIn(0, 100)
   val displayTimeText =
     if (activeSelectionIdx != null) formatSlotTime(activeSelectionIdx) else liveClockText
   val displayBandShort =
@@ -334,19 +383,19 @@ fun EnergyCurveCard(
   val animatedDisplayBandColor by
     animateColorAsState(
       targetValue = displayBandColor,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "displayBandColor",
     )
   val animatedDisplayBandContainer by
     animateColorAsState(
       targetValue = displayBandContainer,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "displayBandContainer",
     )
   val animatedDisplayOnBandContainer by
     animateColorAsState(
       targetValue = displayOnBandContainer,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "displayOnBandContainer",
     )
 
@@ -354,7 +403,7 @@ fun EnergyCurveCard(
     modifier = modifier
       .fillMaxWidth()
       .testTag("energy_curve_card"),
-    shape = MaterialTheme.shapes.extraLarge,
+    shape = PulseExpressiveShapeTokens.CardHero,
     color = colorScheme.surfaceContainerLow,
   ) {
     Column(
@@ -399,7 +448,7 @@ fun EnergyCurveCard(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-              text = "$displayTimeText • $displayBandShort",
+              text = "$displayTimeText • $displayEnergyPercent%",
               style = PulseTabularTypography.clockPill,
               softWrap = false,
               maxLines = 1,
@@ -467,80 +516,164 @@ fun EnergyCurveCard(
             .fillMaxWidth()
             .testTag("energy_curve_canvas")
             .pointerInput(profile.size, horizPadPx) {
+              if (profile.isEmpty()) return@pointerInput
+              val maxSlotIndex = (profile.size - 1).coerceAtLeast(0)
+              val maxSlotFloat = maxSlotIndex.toFloat()
               awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val touchSlop = viewConfiguration.touchSlop
-                val scrubSlop = touchSlop * 0.5f
+                val scrubSlop = touchSlop * 0.45f
+                val plotWidth = (size.width.toFloat() - horizPadPx * 2f).coerceAtLeast(1f)
+                val slotWidthPx = (plotWidth / profile.size.toFloat()).coerceAtLeast(1f)
+                val velocityTracker = VelocityTracker()
+                velocityTracker.addPointerInputChange(down)
+
                 var activePointerId = down.id
                 var totalDx = 0f
                 var totalDy = 0f
                 var isHorizontalScrub = false
+                var verticalScrollAborted = false
+                var releasedCleanly = false
                 var prevPos = down.position
+                var lastTapX = down.position.x
 
-                while (true) {
-                  val event = awaitPointerEvent()
-                  val change =
-                    event.changes.firstOrNull { it.id == activePointerId }
-                      ?: event.changes.firstOrNull()
-                      ?: break
-                  activePointerId = change.id
+                try {
+                  while (true) {
+                    val event = awaitPointerEvent()
+                    val change =
+                      event.changes.firstOrNull { it.id == activePointerId }
+                        ?: event.changes.firstOrNull()
+                        ?: break
+                    activePointerId = change.id
 
-                  if (!change.pressed) {
-                    if (!isHorizontalScrub) {
-                      val nextSlot =
-                        slotFromChartOffset(
-                          touchX = change.position.x,
-                          totalWidth = size.width.toFloat(),
-                          horizPad = horizPadPx,
-                          slotCount = profile.size,
-                        )
-                      if (selectedSlotIndex != nextSlot) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                      }
-                      selectedSlotIndex = nextSlot
-                    }
-                    break
-                  }
-
-                  val delta = change.position - prevPos
-                  prevPos = change.position
-                  totalDx += delta.x
-                  totalDy += delta.y
-
-                  if (!isHorizontalScrub) {
-                    val absDx = abs(totalDx)
-                    val absDy = abs(totalDy)
-                    if (absDy > touchSlop && absDy > absDx) {
+                    if (!change.pressed) {
+                      releasedCleanly = true
+                      lastTapX = change.position.x
                       break
                     }
-                    if (absDx > scrubSlop && absDx >= absDy) {
-                      isHorizontalScrub = true
+
+                    val delta = change.position - prevPos
+                    prevPos = change.position
+                    totalDx += delta.x
+                    totalDy += delta.y
+
+                    if (!isHorizontalScrub) {
+                      val absDx = abs(totalDx)
+                      val absDy = abs(totalDy)
+                      if (absDy > touchSlop && absDy > absDx) {
+                        verticalScrollAborted = true
+                        break
+                      }
+                      if (absDx > scrubSlop && absDx >= absDy) {
+                        isHorizontalScrub = true
+                        isDraggingChart = true
+                        isReturningToNow = false
+                        activeChartJob?.cancel()
+                        change.consume()
+                        velocityTracker.addPointerInputChange(change)
+
+                        val rawSlot =
+                          rawSlotFromTouchX(
+                            touchX = change.position.x,
+                            totalWidth = size.width.toFloat(),
+                            horizPad = horizPadPx,
+                            slotCount = profile.size,
+                          )
+                        val dampedSlot = rubberBandSlot(rawSlot, maxSlotFloat, overscrollLimit = 1.0f)
+                        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                          cursorSlotAnim.snapTo(dampedSlot)
+                        }
+                        val nextSlot = rawSlot.roundToInt().coerceIn(0, maxSlotIndex)
+                        if (selectedSlotIndex != nextSlot) {
+                          haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          selectedSlotIndex = nextSlot
+                        }
+                      }
+                    } else {
                       change.consume()
-                      val nextSlot =
-                        slotFromChartOffset(
+                      velocityTracker.addPointerInputChange(change)
+                      val rawSlot =
+                        rawSlotFromTouchX(
                           touchX = change.position.x,
                           totalWidth = size.width.toFloat(),
                           horizPad = horizPadPx,
                           slotCount = profile.size,
                         )
+                      val dampedSlot = rubberBandSlot(rawSlot, maxSlotFloat, overscrollLimit = 1.0f)
+                      coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        cursorSlotAnim.snapTo(dampedSlot)
+                      }
+                      val nextSlot = rawSlot.roundToInt().coerceIn(0, maxSlotIndex)
                       if (selectedSlotIndex != nextSlot) {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedSlotIndex = nextSlot
                       }
-                      selectedSlotIndex = nextSlot
                     }
-                  } else {
-                    change.consume()
-                    val nextSlot =
-                      slotFromChartOffset(
-                        touchX = change.position.x,
+                  }
+                } finally {
+                  if (isHorizontalScrub) {
+                    val velocityPxPerSec = velocityTracker.calculateVelocity().x
+                    val velocitySlotsPerSec = (velocityPxPerSec / slotWidthPx).coerceIn(-55f, 55f)
+                    val currentPos = cursorSlotAnim.value
+                    val projectedSlot =
+                      if (latestReduceMotion) {
+                        currentPos.roundToInt().coerceIn(0, maxSlotIndex)
+                      } else {
+                        (currentPos + velocitySlotsPerSec * 0.085f)
+                          .roundToInt()
+                          .coerceIn(0, maxSlotIndex)
+                      }
+                    selectedSlotIndex = projectedSlot
+                    isDraggingChart = false
+                    activeChartJob?.cancel()
+                    activeChartJob =
+                      coroutineScope.launch {
+                        if (latestReduceMotion) {
+                          cursorSlotAnim.snapTo(projectedSlot.toFloat())
+                        } else {
+                          cursorSlotAnim.animateTo(
+                            targetValue = projectedSlot.toFloat(),
+                            initialVelocity = velocitySlotsPerSec,
+                            animationSpec =
+                              spring(
+                                dampingRatio = 0.78f,
+                                stiffness = Spring.StiffnessMediumLow,
+                              ),
+                          )
+                        }
+                      }
+                  } else if (releasedCleanly && !verticalScrollAborted && abs(totalDy) <= touchSlop && abs(totalDx) <= scrubSlop) {
+                    val rawSlot =
+                      rawSlotFromTouchX(
+                        touchX = lastTapX,
                         totalWidth = size.width.toFloat(),
                         horizPad = horizPadPx,
                         slotCount = profile.size,
                       )
-                    if (selectedSlotIndex != nextSlot) {
+                    val tappedSlot = rawSlot.roundToInt().coerceIn(0, maxSlotIndex)
+                    if (selectedSlotIndex != tappedSlot) {
                       haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
-                    selectedSlotIndex = nextSlot
+                    selectedSlotIndex = tappedSlot
+                    isReturningToNow = false
+                    activeChartJob?.cancel()
+                    activeChartJob =
+                      coroutineScope.launch {
+                        if (latestReduceMotion) {
+                          cursorSlotAnim.snapTo(tappedSlot.toFloat())
+                        } else {
+                          cursorSlotAnim.animateTo(
+                            targetValue = tappedSlot.toFloat(),
+                            animationSpec =
+                              spring(
+                                dampingRatio = 0.78f,
+                                stiffness = Spring.StiffnessMedium,
+                              ),
+                          )
+                        }
+                      }
+                  } else {
+                    isDraggingChart = false
                   }
                 }
               }
@@ -553,9 +686,9 @@ fun EnergyCurveCard(
               .height(densityMetrics.chartHeight)
               .clipToBounds()
               .drawWithCache {
-                val horizPad = 8.dp.toPx()
-                val topPad = 22.dp.toPx()
-                val bottomPad = 8.dp.toPx()
+                val horizPad = 10.dp.toPx()
+                val topPad = 26.dp.toPx()
+                val bottomPad = 10.dp.toPx()
                 val plotWidth = (size.width - horizPad * 2f).coerceAtLeast(1f)
                 val plotHeight = (size.height - topPad - bottomPad).coerceAtLeast(1f)
                 val plotTop = topPad
@@ -563,8 +696,8 @@ fun EnergyCurveCard(
 
                 val peakThresholdY = plotTop + plotHeight * (1f - 0.72f)
                 val stableThresholdY = plotTop + plotHeight * (1f - 0.45f)
-                val bandAlpha = if (isDarkTheme) 0.14f else 0.085f
-                val dividerAlpha = if (isDarkTheme) 0.34f else 0.24f
+                val bandAlpha = if (isDarkTheme) 0.13f else 0.08f
+                val dividerAlpha = if (isDarkTheme) 0.30f else 0.20f
 
                 val plotClipPath =
                   Path().apply {
@@ -579,29 +712,50 @@ fun EnergyCurveCard(
                 val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
                 val selDashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
 
-                val anchorEnergies =
-                  profile.map { it.predictedEnergy } + profile.first().predictedEnergy
                 val stepX = plotWidth / profile.size.toFloat().coerceAtLeast(1f)
-                val points =
-                  anchorEnergies.mapIndexed { idx, energy ->
-                    val x = horizPad + idx * stepX
-                    val y = plotTop + plotHeight * (1f - energy.coerceIn(0f, 1f))
-                    Offset(x, y)
-                  }
-
+                val points = MutableList(curvePointCount) { Offset.Zero }
                 val segments =
-                  buildSmoothCubicSegments(
+                  MutableList((curvePointCount - 1).coerceAtLeast(0)) {
+                    CubicSegment(Offset.Zero, Offset.Zero, Offset.Zero, Offset.Zero)
+                  }
+                val fillPath = Path()
+                val strokePath = Path()
+                var lastMorphProgress = Float.NaN
+
+                fun rebuildCurvePaths(morphT: Float) {
+                  for (idx in 0 until curvePointCount) {
+                    val energy =
+                      (fromEnergies[idx] + (toEnergies[idx] - fromEnergies[idx]) * morphT)
+                        .coerceIn(0f, 1f)
+                    val x = horizPad + idx * stepX
+                    val y = plotTop + plotHeight * (1f - energy)
+                    points[idx] = Offset(x, y)
+                  }
+                  updateSmoothCubicSegments(
                     points = points,
+                    outSegments = segments,
                     minY = plotTop + 2f,
                     maxY = plotBottom - 2f,
                   )
-
-                val fillPath =
-                  Path().apply {
-                    moveTo(points.first().x, plotBottom)
-                    lineTo(points.first().x, points.first().y)
-                    segments.forEach { seg ->
-                      cubicTo(
+                  fillPath.reset()
+                  strokePath.reset()
+                  if (points.isNotEmpty()) {
+                    val first = points.first()
+                    val last = points.last()
+                    fillPath.moveTo(first.x, plotBottom)
+                    fillPath.lineTo(first.x, first.y)
+                    strokePath.moveTo(first.x, first.y)
+                    for (i in 0 until segments.size) {
+                      val seg = segments[i]
+                      fillPath.cubicTo(
+                        seg.cp1.x,
+                        seg.cp1.y,
+                        seg.cp2.x,
+                        seg.cp2.y,
+                        seg.p1.x,
+                        seg.p1.y,
+                      )
+                      strokePath.cubicTo(
                         seg.cp1.x,
                         seg.cp1.y,
                         seg.cp2.x,
@@ -610,24 +764,10 @@ fun EnergyCurveCard(
                         seg.p1.y,
                       )
                     }
-                    lineTo(points.last().x, plotBottom)
-                    close()
+                    fillPath.lineTo(last.x, plotBottom)
+                    fillPath.close()
                   }
-
-                val strokePath =
-                  Path().apply {
-                    moveTo(points.first().x, points.first().y)
-                    segments.forEach { seg ->
-                      cubicTo(
-                        seg.cp1.x,
-                        seg.cp1.y,
-                        seg.cp2.x,
-                        seg.cp2.y,
-                        seg.p1.x,
-                        seg.p1.y,
-                      )
-                    }
-                  }
+                }
 
                 val peakFraction = ((peakThresholdY - plotTop) / plotHeight).coerceIn(0.05f, 0.9f)
                 val stableFraction =
@@ -637,9 +777,10 @@ fun EnergyCurveCard(
                   Brush.verticalGradient(
                     colorStops =
                       arrayOf(
-                        0f to semantic.peak.copy(alpha = if (isDarkTheme) 0.36f else 0.28f),
-                        peakFraction to semantic.stable.copy(alpha = if (isDarkTheme) 0.24f else 0.18f),
-                        stableFraction to semantic.low.copy(alpha = if (isDarkTheme) 0.12f else 0.08f),
+                        0f to semantic.peak.copy(alpha = if (isDarkTheme) 0.34f else 0.25f),
+                        peakFraction to semantic.stable.copy(alpha = if (isDarkTheme) 0.22f else 0.16f),
+                        stableFraction to semantic.low.copy(alpha = if (isDarkTheme) 0.11f else 0.07f),
+                        0.96f to Color.Transparent,
                         1f to Color.Transparent,
                       ),
                     startY = plotTop,
@@ -661,31 +802,46 @@ fun EnergyCurveCard(
                     endY = plotBottom,
                   )
 
+                val curveGlowStyle =
+                  Stroke(
+                    width = 9.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                  )
                 val curveStrokeStyle =
                   Stroke(
-                    width = 4.5.dp.toPx(),
+                    width = 3.8.dp.toPx(),
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round,
                   )
                 val thresholdStrokeWidth = 1.dp.toPx()
                 val selLineStrokeWidth = 1.4.dp.toPx()
-                val nowLineStrokeWidth = 1.6.dp.toPx()
-                val nowTopExtension = 4.dp.toPx()
+                val nowLineStrokeWidth = 1.8.dp.toPx()
+                val nowTopExtension = 5.dp.toPx()
+                val tickDropPx = 4.dp.toPx()
+                val tickColor = colorScheme.outlineVariant.copy(alpha = 0.72f)
                 val badgePadH = 8.dp.toPx()
                 val badgePadV = 2.5.dp.toPx()
                 val badgeW = nowLabelLayout.size.width + badgePadH * 2f
                 val badgeH = nowLabelLayout.size.height + badgePadV * 2f
-                val badgeTop = (plotTop - badgeH - 4.dp.toPx()).coerceAtLeast(0f)
+                val badgeTop = (plotTop - badgeH - 5.dp.toPx()).coerceAtLeast(0f)
+                val badgeCornerRadius = CornerRadius(badgeH / 2f, badgeH / 2f)
+                val badgeBorderStroke = Stroke(width = thresholdStrokeWidth)
                 val surfaceColor = colorScheme.surface
 
                 onDrawBehind {
+                  val morphT = curveMorphAnim.value.coerceIn(0f, 1f)
+                  if (lastMorphProgress.isNaN() || abs(morphT - lastMorphProgress) > 0.0005f) {
+                    rebuildCurvePaths(morphT)
+                    lastMorphProgress = morphT
+                  }
                   val revealProgress = curveRevealState.value.coerceIn(0f, 1f)
                   val revealWidth = horizPad + plotWidth * revealProgress
                   val activeCurrentColor = animatedCurrentBandColorState.value
                   val activeCurrentContainer = animatedCurrentBandContainerState.value
                   val activeCurrentOnContainer = animatedCurrentOnBandContainerState.value
 
-                  // 3 translucent horizontal bands for Peak / Stable / Low
+                  // 3 translucent horizontal bands + soft gradient fill under the curve
                   clipPath(plotClipPath) {
                     drawRect(
                       color = semantic.peak.copy(alpha = bandAlpha),
@@ -725,40 +881,29 @@ fun EnergyCurveCard(
                     drawPath(
                       path = strokePath,
                       brush = strokeBrush,
+                      alpha = if (isDarkTheme) 0.18f else 0.12f,
+                      style = curveGlowStyle,
+                    )
+                    drawPath(
+                      path = strokePath,
+                      brush = strokeBrush,
                       style = curveStrokeStyle,
                     )
                   }
 
-                  // Selected touch/drag vertical cursor & ring (glides smoothly along the curve)
-                  val activeSelection = selectedSlotIndex
-                  if (activeSelection != null && activeSelection in profile.indices) {
-                    val selColor = animatedSelectedBandColorState.value
-                    val selPoint = evaluateCubicAt(segments, animatedSelectedSlotState.value + 0.5f)
+                  // Subtle X-axis tick notches anchored below the plot without obscuring the curve
+                  for (i in 0..4) {
+                    val tx = horizPad + plotWidth * (i / 4f)
                     drawLine(
-                      color = selColor.copy(alpha = 0.72f),
-                      start = Offset(selPoint.x, plotTop),
-                      end = Offset(selPoint.x, plotBottom),
-                      strokeWidth = selLineStrokeWidth,
-                      pathEffect = selDashEffect,
-                    )
-                    drawCircle(
-                      color = selColor.copy(alpha = 0.20f),
-                      radius = 9.dp.toPx(),
-                      center = selPoint,
-                    )
-                    drawCircle(
-                      color = surfaceColor,
-                      radius = 5.5.dp.toPx(),
-                      center = selPoint,
-                    )
-                    drawCircle(
-                      color = selColor,
-                      radius = 3.5.dp.toPx(),
-                      center = selPoint,
+                      color = tickColor,
+                      start = Offset(tx, plotBottom + 1f),
+                      end = Offset(tx, plotBottom + tickDropPx),
+                      strokeWidth = thresholdStrokeWidth,
+                      cap = StrokeCap.Round,
                     )
                   }
 
-                  // Live system time "Bây giờ" vertical line + badge (halo rendered in lightweight sibling layer)
+                  // Live system time "Bây giờ" vertical line + badge (cursor & halo drawn in Canvas sibling)
                   val nowFloatSlot =
                     (exactMinuteOfDay / EnergyProfileSlot.SLOT_DURATION_MINUTES.toFloat())
                       .coerceIn(0f, profile.size.toFloat())
@@ -768,19 +913,33 @@ fun EnergyCurveCard(
                   val nowMarkerAlpha =
                     ((revealProgress - nowFraction * 0.65f) / 0.35f).coerceIn(0f, 1f)
 
+                  markerCache.segments = segments
+                  markerCache.horizPad = horizPad
+                  markerCache.stepX = stepX
+                  markerCache.plotTop = plotTop
+                  markerCache.plotBottom = plotBottom
+                  markerCache.selLineStrokeWidth = selLineStrokeWidth
+                  markerCache.selDashEffect = selDashEffect
                   markerCache.nowPoint = nowPoint
                   markerCache.nowMarkerAlpha = nowMarkerAlpha
                   markerCache.activeColor = activeCurrentColor
                   markerCache.surfaceColor = surfaceColor
 
                   if (nowMarkerAlpha > 0.01f) {
+                    val nowLineStartY = plotTop - nowTopExtension
+                    val lineBrush =
+                      markerCache.getOrUpdateNowLineBrush(
+                        color = activeCurrentColor,
+                        alpha = nowMarkerAlpha,
+                        startY = nowLineStartY,
+                        endY = plotBottom,
+                      )
                     drawLine(
-                      color = activeCurrentColor.copy(
-                        alpha = (if (isDarkTheme) 0.85f else 0.75f) * nowMarkerAlpha,
-                      ),
-                      start = Offset(nowPoint.x, plotTop - nowTopExtension),
+                      brush = lineBrush,
+                      start = Offset(nowPoint.x, nowLineStartY),
                       end = Offset(nowPoint.x, plotBottom),
                       strokeWidth = nowLineStrokeWidth,
+                      cap = StrokeCap.Round,
                     )
 
                     val badgeLeft =
@@ -790,14 +949,14 @@ fun EnergyCurveCard(
                       color = activeCurrentContainer.copy(alpha = nowMarkerAlpha),
                       topLeft = Offset(badgeLeft, badgeTop),
                       size = Size(badgeW, badgeH),
-                      cornerRadius = CornerRadius(badgeH / 2f, badgeH / 2f),
+                      cornerRadius = badgeCornerRadius,
                     )
                     drawRoundRect(
                       color = activeCurrentColor.copy(alpha = 0.45f * nowMarkerAlpha),
                       topLeft = Offset(badgeLeft, badgeTop),
                       size = Size(badgeW, badgeH),
-                      cornerRadius = CornerRadius(badgeH / 2f, badgeH / 2f),
-                      style = Stroke(width = thresholdStrokeWidth),
+                      cornerRadius = badgeCornerRadius,
+                      style = badgeBorderStroke,
                     )
                     drawText(
                       textLayoutResult = nowLabelLayout,
@@ -808,40 +967,80 @@ fun EnergyCurveCard(
                 }
               },
           )
-          Spacer(
-            modifier = Modifier
-              .matchParentSize()
-              .drawBehind {
-                // Observe curve reveal so marker layer stays synced even when halo animation is paused
-                val reveal = curveRevealState.value
-                val alpha = markerCache.nowMarkerAlpha
-                val point = markerCache.nowPoint
-                if (reveal > 0f && alpha > 0.01f && point != Offset.Zero) {
-                  val activeColor = markerCache.activeColor
-                  val surfaceCol = markerCache.surfaceColor
-                  drawCircle(
-                    color = activeColor.copy(alpha = (haloAlphaState?.value ?: staticHaloAlpha) * alpha),
-                    radius = 9.5.dp.toPx() * (haloScaleState?.value ?: staticHaloScale),
-                    center = point,
-                  )
-                  drawCircle(
-                    color = surfaceCol.copy(alpha = alpha),
-                    radius = 6.2.dp.toPx(),
-                    center = point,
-                  )
-                  drawCircle(
-                    color = activeColor.copy(alpha = alpha),
-                    radius = 4.2.dp.toPx(),
-                    center = point,
-                  )
-                }
-              },
-          )
+          Canvas(modifier = Modifier.matchParentSize()) {
+            // 1. Live "Bây giờ" breathing halo + dot
+            val reveal = curveRevealState.value
+            val alpha = markerCache.nowMarkerAlpha
+            val point = markerCache.nowPoint
+            if (reveal > 0f && alpha > 0.01f && point != Offset.Zero) {
+              val activeColor = markerCache.activeColor
+              val surfaceCol = markerCache.surfaceColor
+              val outerAlpha = haloPulse.outerAlpha.value
+              if (!reduceMotion && isAnimationActive && outerAlpha > 0.002f) {
+                drawCircle(
+                  color = activeColor.copy(alpha = outerAlpha * alpha),
+                  radius = 13.dp.toPx() * haloPulse.outerScale.value,
+                  center = point,
+                )
+              }
+              drawCircle(
+                color = activeColor.copy(alpha = haloPulse.innerAlpha.value * alpha),
+                radius = 9.5.dp.toPx() * haloPulse.innerScale.value,
+                center = point,
+              )
+              drawCircle(
+                color = surfaceCol.copy(alpha = alpha),
+                radius = 6.2.dp.toPx(),
+                center = point,
+              )
+              drawCircle(
+                color = activeColor.copy(alpha = alpha),
+                radius = 4.2.dp.toPx(),
+                center = point,
+              )
+            }
+
+            // 2. Interactive 1:1 scrubbed / selected cursor with rubber-band overscroll & spring settle
+            val showCursor = selectedSlotIndex != null || isDraggingChart || isReturningToNow
+            val segments = markerCache.segments
+            if (showCursor && segments.isNotEmpty() && reveal > 0.05f) {
+              val cursorPos = cursorSlotAnim.value
+              val curveEvalPos = (cursorPos + 0.5f).coerceIn(0f, profile.size.toFloat())
+              val curvePoint = evaluateCubicAt(segments, curveEvalPos)
+              val cursorX = markerCache.horizPad + (cursorPos + 0.5f) * markerCache.stepX
+              val selPoint = Offset(cursorX, curvePoint.y)
+              val selColor = animatedSelectedBandColorState.value
+              val surfaceCol = markerCache.surfaceColor
+
+              drawLine(
+                color = selColor.copy(alpha = if (isDraggingChart) 0.88f else 0.72f),
+                start = Offset(selPoint.x, markerCache.plotTop),
+                end = Offset(selPoint.x, markerCache.plotBottom),
+                strokeWidth = markerCache.selLineStrokeWidth,
+                pathEffect = markerCache.selDashEffect,
+              )
+              drawCircle(
+                color = selColor.copy(alpha = if (isDraggingChart) 0.28f else 0.20f),
+                radius = (if (isDraggingChart && !reduceMotion) 11.5.dp else 9.dp).toPx(),
+                center = selPoint,
+              )
+              drawCircle(
+                color = surfaceCol,
+                radius = 5.6.dp.toPx(),
+                center = selPoint,
+              )
+              drawCircle(
+                color = selColor,
+                radius = 3.8.dp.toPx(),
+                center = selPoint,
+              )
+            }
+          }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Clean 5-tick X axis strictly inside card padding
+        // Clean 5-tick X axis strictly below plot with breathing room
         Row(
           modifier = Modifier
             .fillMaxWidth()
@@ -865,12 +1064,12 @@ fun EnergyCurveCard(
         visible = selectedSlotIndex != null && selectedSlotIndex in profile.indices,
         enter =
           if (reduceMotion) EnterTransition.None
-          else fadeIn(PulseMotion.smoothColorTween(160)) +
-            expandVertically(PulseMotion.settleSpatialSpring()),
+          else fadeIn(PulseMotion.crispSpatial()) +
+            expandVertically(PulseMotion.smoothSpatial()),
         exit =
           if (reduceMotion) ExitTransition.None
-          else fadeOut(PulseMotion.smoothColorTween(140)) +
-            shrinkVertically(PulseMotion.crispEffectSpring()),
+          else fadeOut(PulseMotion.crispSpatial()) +
+            shrinkVertically(PulseMotion.crispSpatial()),
       ) {
         val activeIdx = (selectedSlotIndex ?: clampedCurrentSlot).coerceIn(0, (profile.size - 1).coerceAtLeast(0))
         val slot = profile.getOrNull(activeIdx)
@@ -881,7 +1080,29 @@ fun EnergyCurveCard(
               slot = slot,
               onDismiss = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                isReturningToNow = true
                 selectedSlotIndex = null
+                activeChartJob?.cancel()
+                activeChartJob =
+                  coroutineScope.launch {
+                    try {
+                      val target = latestClampedCurrentSlot.toFloat()
+                      if (latestReduceMotion) {
+                        cursorSlotAnim.snapTo(target)
+                      } else {
+                        cursorSlotAnim.animateTo(
+                          targetValue = target,
+                          animationSpec =
+                            spring(
+                              dampingRatio = 0.78f,
+                              stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        )
+                      }
+                    } finally {
+                      isReturningToNow = false
+                    }
+                  }
               },
             )
           }
@@ -902,19 +1123,19 @@ private fun SelectedEnergySlotPill(
   val animatedContainerColor by
     animateColorAsState(
       targetValue = containerColor,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "slotPillContainer",
     )
   val animatedContentColor by
     animateColorAsState(
       targetValue = contentColor,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "slotPillContent",
     )
   val animatedBandColor by
     animateColorAsState(
       targetValue = bandColor,
-      animationSpec = PulseMotion.smoothColorTween(160, reduceMotion = reduceMotion),
+      animationSpec = PulseMotion.smoothColor(reduceMotion = reduceMotion),
       label = "slotPillAccent",
     )
 
@@ -922,14 +1143,14 @@ private fun SelectedEnergySlotPill(
     modifier = Modifier
       .fillMaxWidth()
       .testTag("energy_curve_selected_pill"),
-    shape = MaterialTheme.shapes.medium,
+    shape = PulseExpressiveShapeTokens.Tile,
     color = animatedContainerColor,
     contentColor = animatedContentColor,
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       AnimatedContent(
@@ -941,14 +1162,14 @@ private fun SelectedEnergySlotPill(
           } else {
             val dir = if (targetState.slotIndex >= initialState.slotIndex) 1 else -1
             (slideInHorizontally(
-              animationSpec = PulseMotion.crispEffectSpring(),
+              animationSpec = PulseMotion.crispSpatial(),
               initialOffsetX = { dir * (it / 10) },
-            ) + fadeIn(PulseMotion.smoothColorTween(150)))
+            ) + fadeIn(PulseMotion.crispSpatial()))
               .togetherWith(
                 slideOutHorizontally(
-                  animationSpec = PulseMotion.crispEffectSpring(),
+                  animationSpec = PulseMotion.crispSpatial(),
                   targetOffsetX = { -dir * (it / 10) },
-                ) + fadeOut(PulseMotion.smoothColorTween(120))
+                ) + fadeOut(PulseMotion.crispSpatial())
               )
               .using(SizeTransform(clip = false))
           }
@@ -972,11 +1193,12 @@ private fun SelectedEnergySlotPill(
             EnergyBand.LOW ->
               Triple(
                 Icons.Rounded.NightsStay,
-                if (targetSlot.isRelaxationWindow) "Khung thư giãn" else "Nhẹ nhàng",
+                if (targetSlot.isRelaxationWindow) "Khung thư giãn" else "Thư giãn",
                 "Hợp việc nhẹ hoặc nghỉ",
               )
           }
         val slotRange = "${formatSlotTime(targetSlot.slotIndex)} – ${formatSlotEndTime(targetSlot.slotIndex)}"
+        val slotEnergyPercent = (targetSlot.predictedEnergy * 100f).roundToInt().coerceIn(0, 100)
 
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -988,59 +1210,74 @@ private fun SelectedEnergySlotPill(
             contentColor = animatedBandColor,
             icon = bandIcon,
             contentDescription = bandLabel,
-            size = 34.dp,
-            iconSize = 18.dp,
+            size = 38.dp,
+            iconSize = 19.dp,
           )
 
           Spacer(modifier = Modifier.width(10.dp))
 
           Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
           ) {
             Text(
               text = "$slotRange • $bandLabel",
               style = PulseTabularTypography.slotRangeHeadline,
               maxLines = 1,
+              softWrap = false,
               overflow = TextOverflow.Ellipsis,
             )
             Text(
-              text = suggestionLabel,
-              style = MaterialTheme.typography.bodySmall,
+              text = "$slotEnergyPercent% năng lượng • $suggestionLabel",
+              style = PulseTabularTypography.metricCaption,
               color = animatedContentColor.copy(alpha = 0.88f),
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+              maxLines = 2,
             )
           }
         }
       }
 
-      Spacer(modifier = Modifier.width(6.dp))
+      Spacer(modifier = Modifier.width(8.dp))
 
       val backNowInteraction = rememberPulseInteractionSource()
-      TextButton(
+      val backNowMorph =
+        rememberExpressiveMorphShape(
+          selected = false,
+          unselectedRadius = 24.dp,
+          selectedRadius = 14.dp,
+          label = "backNowMorph",
+          reduceMotion = reduceMotion,
+        )
+      Surface(
         onClick = onDismiss,
         interactionSource = backNowInteraction,
-        shape = CircleShape,
+        shape = backNowMorph.shape,
+        color = animatedBandColor.copy(alpha = 0.14f),
+        contentColor = animatedContentColor,
         modifier = Modifier
-          .pulseSubtleSecondaryAction(backNowInteraction, shape = CircleShape)
+          .expressiveInteractiveMorph(backNowInteraction)
           .minimumInteractiveComponentSize()
           .testTag("energy_curve_back_to_now_button"),
       ) {
-        Icon(
-          imageVector = Icons.Rounded.MyLocation,
-          contentDescription = null,
-          tint = animatedBandColor,
-          modifier = Modifier.size(16.dp),
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-          text = "Về hiện tại",
-          style = MaterialTheme.typography.labelMedium,
-          color = animatedContentColor,
-          maxLines = 1,
-          softWrap = false,
-        )
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.MyLocation,
+            contentDescription = null,
+            tint = animatedBandColor,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(
+            text = "Về hiện tại",
+            style = MaterialTheme.typography.labelMedium,
+            color = animatedContentColor,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
       }
     }
   }
@@ -1081,6 +1318,73 @@ private fun EnergyLegendChip(
 }
 
 @Composable
+fun PulseEmptyStateCard(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  title: String,
+  body: String,
+  modifier: Modifier = Modifier,
+  shape: androidx.compose.ui.graphics.Shape = ExpressiveOrganicShape.SoftScallopShape,
+  action: (@Composable () -> Unit)? = null,
+) {
+  val densityMetrics = LocalPulseFlowDensityMetrics.current
+  val colorScheme = MaterialTheme.colorScheme
+  val isDarkTheme = colorScheme.surface.luminance() < 0.5f
+
+  Surface(
+    modifier = modifier.fillMaxWidth(),
+    shape = PulseExpressiveShapeTokens.CardHero,
+    color = colorScheme.surfaceContainerLow,
+  ) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .drawBehind {
+            drawCircle(
+              brush =
+                Brush.radialGradient(
+                  colors =
+                    listOf(
+                      colorScheme.primaryContainer.copy(alpha = if (isDarkTheme) 0.22f else 0.38f),
+                      Color.Transparent,
+                    ),
+                  center = Offset(size.width * 0.14f, size.height * 0.20f),
+                  radius = size.minDimension * 0.90f,
+                ),
+            )
+          }
+          .padding(densityMetrics.cardPadding),
+      verticalArrangement = Arrangement.spacedBy(densityMetrics.cardInnerSpacing),
+    ) {
+      ExpressiveShapeMedallion(
+        shape = shape,
+        containerColor = colorScheme.primaryContainer,
+        contentColor = colorScheme.onPrimaryContainer,
+        icon = icon,
+        contentDescription = null,
+        size = if (densityMetrics.isCompact) 44.dp else 54.dp,
+        iconSize = if (densityMetrics.isCompact) 22.dp else 26.dp,
+      )
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleLarge,
+          color = colorScheme.onSurface,
+        )
+        Text(
+          text = body,
+          style = MaterialTheme.typography.bodyMedium,
+          color = colorScheme.onSurfaceVariant,
+        )
+      }
+      if (action != null) {
+        action()
+      }
+    }
+  }
+}
+
+@Composable
 private fun BodyFontFamilyLabel() = MaterialTheme.typography.labelMedium.fontFamily
 
 private fun bandColorsFor(
@@ -1093,31 +1397,50 @@ private fun bandColorsFor(
     EnergyBand.LOW -> Triple(semantic.low, semantic.lowContainer, semantic.onLowContainer)
   }
 
-private fun slotFromChartOffset(
+private fun rawSlotFromTouchX(
   touchX: Float,
   totalWidth: Float,
   horizPad: Float,
   slotCount: Int,
-): Int {
+): Float {
+  if (slotCount <= 0) return 0f
   val plotWidth = (totalWidth - horizPad * 2f).coerceAtLeast(1f)
-  val fraction = ((touchX - horizPad) / plotWidth).coerceIn(0f, 0.9999f)
-  return (fraction * slotCount).toInt().coerceIn(0, (slotCount - 1).coerceAtLeast(0))
+  val slotWidth = (plotWidth / slotCount.toFloat()).coerceAtLeast(1f)
+  return ((touchX - horizPad) / slotWidth) - 0.5f
 }
 
-private data class CubicSegment(
-  val p0: Offset,
-  val cp1: Offset,
-  val cp2: Offset,
-  val p1: Offset,
+private fun rubberBandSlot(
+  rawSlot: Float,
+  maxSlot: Float,
+  overscrollLimit: Float = 1.0f,
+): Float =
+  when {
+    rawSlot < 0f -> {
+      val over = -rawSlot
+      -((over * overscrollLimit) / (over + overscrollLimit))
+    }
+    rawSlot > maxSlot -> {
+      val over = rawSlot - maxSlot
+      maxSlot + ((over * overscrollLimit) / (over + overscrollLimit))
+    }
+    else -> rawSlot
+  }
+
+private class CubicSegment(
+  var p0: Offset,
+  var cp1: Offset,
+  var cp2: Offset,
+  var p1: Offset,
 )
 
-private fun buildSmoothCubicSegments(
+private fun updateSmoothCubicSegments(
   points: List<Offset>,
+  outSegments: MutableList<CubicSegment>,
   minY: Float,
   maxY: Float,
-): List<CubicSegment> {
-  if (points.size < 2) return emptyList()
-  return (0 until points.lastIndex).map { i ->
+) {
+  if (points.size < 2 || outSegments.size < points.lastIndex) return
+  for (i in 0 until points.lastIndex) {
     val pPrev = points[(i - 1).coerceAtLeast(0)]
     val p0 = points[i]
     val p1 = points[i + 1]
@@ -1132,7 +1455,11 @@ private fun buildSmoothCubicSegments(
         x = p1.x - (pNext.x - p0.x) / 6f,
         y = (p1.y - (pNext.y - p0.y) / 6f).coerceIn(minY, maxY),
       )
-    CubicSegment(p0 = p0, cp1 = cp1, cp2 = cp2, p1 = p1)
+    val seg = outSegments[i]
+    seg.p0 = p0
+    seg.cp1 = cp1
+    seg.cp2 = cp2
+    seg.p1 = p1
   }
 }
 
@@ -1182,10 +1509,57 @@ fun formatMinutesTime(minutesFromMidnight: Int): String {
 }
 
 private class NowMarkerRenderCache {
+  var segments: List<CubicSegment> = emptyList()
+  var horizPad: Float = 0f
+  var stepX: Float = 1f
+  var plotTop: Float = 0f
+  var plotBottom: Float = 0f
+  var selLineStrokeWidth: Float = 0f
+  var selDashEffect: PathEffect? = null
   var nowPoint: Offset = Offset.Zero
   var nowMarkerAlpha: Float = 0f
   var activeColor: Color = Color.Unspecified
   var surfaceColor: Color = Color.Unspecified
+
+  private var cachedBrushColor: Color = Color.Unspecified
+  private var cachedBrushAlpha: Float = -1f
+  private var cachedStartY: Float = Float.NaN
+  private var cachedEndY: Float = Float.NaN
+  private var cachedNowLineBrush: Brush? = null
+
+  fun getOrUpdateNowLineBrush(
+    color: Color,
+    alpha: Float,
+    startY: Float,
+    endY: Float,
+  ): Brush {
+    val current = cachedNowLineBrush
+    if (
+      current != null &&
+      cachedBrushColor == color &&
+      abs(cachedBrushAlpha - alpha) < 0.002f &&
+      cachedStartY == startY &&
+      cachedEndY == endY
+    ) {
+      return current
+    }
+    val next =
+      Brush.verticalGradient(
+        colors =
+          listOf(
+            color.copy(alpha = 0.88f * alpha),
+            color.copy(alpha = 0.24f * alpha),
+          ),
+        startY = startY,
+        endY = endY,
+      )
+    cachedBrushColor = color
+    cachedBrushAlpha = alpha
+    cachedStartY = startY
+    cachedEndY = endY
+    cachedNowLineBrush = next
+    return next
+  }
 }
 
 private data class Tuple5<A, B, C, D, E>(

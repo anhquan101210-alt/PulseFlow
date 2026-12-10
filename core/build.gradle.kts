@@ -15,6 +15,7 @@ kotlin {
 
 dependencies {
   implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.androidx.datastore.preferences.core)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
 }

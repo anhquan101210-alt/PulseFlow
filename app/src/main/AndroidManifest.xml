@@ -3,6 +3,11 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:allowBackup="true"
@@ -17,18 +22,46 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.MyApplication">
+            android:theme="@style/Theme.MyApplication"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
-        <receiver
-            android:name="com.example.pulseflow.widget.PulseFlowWidgetProvider"
+        <service
+            android:name="com.example.pulseflow.data.reminder.PulseFocusTileService"
             android:exported="true"
-            android:label="@string/app_name">
+            android:icon="@drawable/ic_notification_pulse"
+            android:label="@string/qs_tile_idle_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name="com.example.pulseflow.data.reminder.FocusTimerForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-initiated live Focus Session timer displayed on lock screen, Live Updates, Now Bar, and HyperIsland until paused or completed." />
+        </service>
+
+        <receiver
+            android:name="com.example.pulseflow.data.reminder.FocusTimerActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="com.example.pulseflow.widget.PulseWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_bento">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="android.intent.action.TIME_SET" />
@@ -38,6 +71,81 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/pulse_flow_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name="com.example.pulseflow.widget.ScallopGaugeWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_scallop">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pulse_widget_scallop_info" />
+        </receiver>
+
+        <receiver
+            android:name="com.example.pulseflow.widget.CloverBadgeWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_clover">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pulse_widget_clover_info" />
+        </receiver>
+
+        <receiver
+            android:name="com.example.pulseflow.widget.ActionPillWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_action_pill">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pulse_widget_action_pill_info" />
+        </receiver>
+
+        <receiver
+            android:name="com.example.pulseflow.widget.OrbitalCircleWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_orbital">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pulse_widget_orbital_info" />
+        </receiver>
+
+        <receiver
+            android:name="com.example.pulseflow.widget.SegmentedPillMeterWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_segmented_meter">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pulse_widget_segmented_meter_info" />
         </receiver>
     </application>
 

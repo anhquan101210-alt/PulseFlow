@@ -1,6 +1,7 @@
 package com.example.pulseflow.presentation
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -11,16 +12,19 @@ import com.example.pulseflow.data.DisplayDensityPreference
 import com.example.pulseflow.data.FocusSessionSnapshotSerializer
 import com.example.pulseflow.data.InterruptedFocusRecovery
 import com.example.pulseflow.data.PersistedFocusSessionSnapshot
-import com.example.pulseflow.data.SurfaceStylePreference
 import com.example.pulseflow.data.TaskRepository
 import com.example.pulseflow.data.ThemeModePreference
 import com.example.pulseflow.data.UserPreferencesRepository
 import com.example.pulseflow.data.backup.BackupImportValidationResult
 import com.example.pulseflow.data.backup.PulseFlowBackupSerializer
 import com.example.pulseflow.data.backup.ValidatedBackupBundle
+import com.example.pulseflow.data.reminder.FocusCompletionAlertController
+import com.example.pulseflow.data.reminder.NoOpFocusCompletionAlertController
+import com.example.pulseflow.data.reminder.WorkManagerFocusCompletionController
 import com.example.pulseflow.data.time.AndroidTimeProvider
 import com.example.pulseflow.data.time.SystemDateTimeFormatter
 import com.example.pulseflow.data.time.observeSystemTimeChanges
+import com.example.pulseflow.widget.PulseFlowWidgetUpdater
 import com.pulseflow.core.energy.AdaptiveRhythmLearner
 import com.pulseflow.core.energy.DailyRhythmSummary
 import com.pulseflow.core.energy.EnergyEngine
@@ -66,8 +70,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
@@ -77,6 +83,12 @@ import kotlinx.coroutines.launch
 data class TaskEditorState(
   val existingTask: Task? = null,
   val validationError: TaskValidationError? = null,
+)
+
+@Immutable
+data class FocusTimerClockState(
+  val remainingSeconds: Int = 0,
+  val elapsedSeconds: Int = 0,
 )
 
 @Immutable
@@ -91,6 +103,7 @@ data class ActiveFocusSessionState(
   val startedAtMillis: Long,
   val accumulatedElapsedMillis: Long = 0L,
   val activeSegmentStartedAtMillis: Long? = null,
+  val activeSegmentElapsedRealtimeMillis: Long? = null,
   val energyBandAtStart: EnergyBand,
   val showOutcomePicker: Boolean = false,
 )
@@ -99,6 +112,13 @@ data class ActiveFocusSessionState(
 data class RecoveryCandidateUi(
   val task: TaskItem,
   val suggestions: List<RecoverySuggestion>,
+)
+
+@Immutable
+data class TaskListItemUiModel(
+  val task: Task,
+  val urgency: DeadlineUrgency,
+  val isFitNow: Boolean,
 )
 
 @Immutable
@@ -124,8 +144,11 @@ data class PulseFlowUiState(
   val showAppearanceSettingsSheet: Boolean = false,
   val allTasks: List<Task> = emptyList(),
   val visibleTasks: List<Task> = emptyList(),
+  val visibleTaskItems: List<TaskListItemUiModel> = emptyList(),
   val fitNowFallbackTasks: List<Task> = emptyList(),
+  val fitNowFallbackItems: List<TaskListItemUiModel> = emptyList(),
   val recommendedTodayTasks: List<Task> = emptyList(),
+  val recommendedTodayItems: List<TaskListItemUiModel> = emptyList(),
   val distributionStats: TaskDistributionStats =
     TaskDistributionStats(
       totalActiveCount = 0,
@@ -143,7 +166,6 @@ data class PulseFlowUiState(
   val editorState: TaskEditorState? = null,
   val taskPendingDelete: Task? = null,
   val taskPendingQuickAction: Task? = null,
-  val activeFocusSession: ActiveFocusSessionState? = null,
   val interruptedFocusSession: InterruptedFocusRecovery? = null,
   val recoveryCandidates: List<RecoveryCandidateUi> = emptyList(),
   val showRecoverySheet: Boolean = false,
@@ -151,6 +173,11 @@ data class PulseFlowUiState(
   val pendingBackupImport: ValidatedBackupBundle? = null,
   val backupErrorMessage: String? = null,
   val backupFeedbackMessage: String? = null,
+  val focusCompletionAlertsEnabled: Boolean = true,
+  val hasPromptedFocusNotificationPermission: Boolean = false,
+  val autoDndDuringFocus: Boolean = false,
+  val isPreSleepWindDown: Boolean = false,
+  val isPostFocusRecovery: Boolean = false,
 ) {
   fun urgencyFor(task: Task): DeadlineUrgency =
     SHARED_TASK_BOARD_MANAGER.evaluateDeadlineUrgency(task, nowMillis)
@@ -165,14 +192,17 @@ class PulseFlowViewModel(
   private val taskRepository: TaskRepository,
   private val timeProvider: TimeProvider,
   systemTimeFlow: Flow<SystemTimeSnapshot>,
+  private val focusCompletionAlertController: FocusCompletionAlertController = NoOpFocusCompletionAlertController,
+  private val onTimeSlotOrDayChanged: () -> Unit = {},
   private val adaptiveLearner: AdaptiveRhythmLearner = AdaptiveRhythmLearner(),
-  private val energyEngine: EnergyEngine = PulseEnergyEngine(adaptiveLearner),
+  private val energyEngine: PulseEnergyEngine = PulseEnergyEngine(adaptiveLearner),
   private val rhythmSummaryHelper: RhythmSummaryHelper = RhythmSummaryHelper(),
   private val insightsEngine: RhythmInsightsEngine = DefaultRhythmInsightsEngine(),
   private val taskBoardManager: TaskBoardManager = TaskBoardManager(),
   private val focusSessionLogic: FocusSessionLogic = FocusSessionLogic(),
   private val planRecoveryEngine: PlanRecoveryEngine = PlanRecoveryEngine(),
   private val fitNowFilter: FitNowFilter = FitNowFilter(),
+  private val elapsedRealtimeProvider: () -> Long? = { null },
 ) : ViewModel() {
 
   private data class CheckInRecord(
@@ -190,11 +220,16 @@ class PulseFlowViewModel(
   private val pendingDeleteFlow = MutableStateFlow<Task?>(null)
   private val quickActionTaskFlow = MutableStateFlow<Task?>(null)
   private val activeFocusFlow = MutableStateFlow<ActiveFocusSessionState?>(null)
+  private val focusTimerClockFlow = MutableStateFlow(FocusTimerClockState())
   private val interruptedFocusFlow = MutableStateFlow<InterruptedFocusRecovery?>(null)
+
+  val activeFocusSession: StateFlow<ActiveFocusSessionState?> = activeFocusFlow.asStateFlow()
+  val focusTimerClock: StateFlow<FocusTimerClockState> = focusTimerClockFlow.asStateFlow()
   private val recoveryTasksFlow = MutableStateFlow<List<TaskItem>>(emptyList())
   private val recoverySheetOpenFlow = MutableStateFlow(false)
   private val undoSnapshotFlow = MutableStateFlow<UndoRecoverySnapshot?>(null)
   private val pendingWidgetFocusTaskIdFlow = MutableStateFlow<String?>(null)
+  private val pendingOpenActiveFocusFlow = MutableStateFlow(false)
   private val pendingBackupImportFlow = MutableStateFlow<ValidatedBackupBundle?>(null)
   private val backupErrorFlow = MutableStateFlow<String?>(null)
   private val backupFeedbackFlow = MutableStateFlow<String?>(null)
@@ -202,7 +237,10 @@ class PulseFlowViewModel(
   private val latestSessionsFlow = MutableStateFlow<List<FocusSessionRecord>>(emptyList())
 
   private var hasCheckedInterruptedSnapshot = false
+  private var localSyncRevision = 0L
+  private var hasObservedPersistedActiveSnapshot = false
   private var timerTickerJob: Job? = null
+  @Volatile private var latestFocusAlertsEnabled = true
 
   private val liveTimeSnapshotFlow: Flow<SystemTimeSnapshot> =
     merge(systemTimeFlow, manualTimeRefreshFlow)
@@ -217,7 +255,6 @@ class PulseFlowViewModel(
   )
 
   private data class FocusAndRecoveryControls(
-    val focusSession: ActiveFocusSessionState?,
     val interruptedFocus: InterruptedFocusRecovery?,
     val recoveryTasks: List<TaskItem>,
     val showRecoverySheet: Boolean,
@@ -230,6 +267,9 @@ class PulseFlowViewModel(
     val feedbackMessage: String?,
     val appearance: AppearancePreferences,
     val showAppearanceSheet: Boolean,
+    val focusCompletionAlertsEnabled: Boolean,
+    val hasPromptedFocusNotificationPermission: Boolean,
+    val autoDndDuringFocus: Boolean,
   )
 
   private data class BaseDataBundle(
@@ -264,24 +304,68 @@ class PulseFlowViewModel(
 
   private val focusRecoveryControlsFlow =
     combine(
-      activeFocusFlow,
       interruptedFocusFlow,
       recoveryTasksFlow,
       recoverySheetOpenFlow,
       undoSnapshotFlow,
-    ) { focus, interrupted, recoveryTasks, showRecovery, undo ->
-      FocusAndRecoveryControls(focus, interrupted, recoveryTasks, showRecovery, undo)
+    ) { interrupted, recoveryTasks, showRecovery, undo ->
+      FocusAndRecoveryControls(interrupted, recoveryTasks, showRecovery, undo)
     }
 
-  private val backupAndAppearanceControlsFlow =
+  private val backupAlertControlsFlow =
     combine(
       pendingBackupImportFlow,
       backupErrorFlow,
       backupFeedbackFlow,
+    ) { pendingImport, errorMsg, feedbackMsg ->
+      Triple(pendingImport, errorMsg, feedbackMsg)
+    }
+
+  private val focusNotificationPrefsFlow =
+    combine(
+      preferencesRepository.focusCompletionAlertsEnabledFlow,
+      preferencesRepository.focusNotificationPermissionPromptedFlow,
+      preferencesRepository.autoDndDuringFocusFlow,
+    ) { alertsEnabled, hasPrompted, autoDnd ->
+      Triple(alertsEnabled, hasPrompted, autoDnd)
+    }
+
+  private val backupAndAppearanceControlsFlow =
+    combine(
+      backupAlertControlsFlow,
       preferencesRepository.appearancePreferencesFlow,
       appearanceSheetOpenFlow,
-    ) { pendingImport, errorMsg, feedbackMsg, appearance, showAppearance ->
-      BackupAndAppearanceControls(pendingImport, errorMsg, feedbackMsg, appearance, showAppearance)
+      focusNotificationPrefsFlow,
+    ) { backupTriple, appearance, showAppearance, notificationPrefs ->
+      latestFocusAlertsEnabled = notificationPrefs.first
+      BackupAndAppearanceControls(
+        pendingImport = backupTriple.first,
+        errorMessage = backupTriple.second,
+        feedbackMessage = backupTriple.third,
+        appearance = appearance,
+        showAppearanceSheet = showAppearance,
+        focusCompletionAlertsEnabled = notificationPrefs.first,
+        hasPromptedFocusNotificationPermission = notificationPrefs.second,
+        autoDndDuringFocus = notificationPrefs.third,
+      )
+    }
+
+  private val effectiveCheckInFlow =
+    combine(
+      checkInOverride,
+      preferencesRepository.lastCheckInFlow,
+      liveTimeSnapshotFlow,
+    ) { overrideRecord, persistedPair, timeSnapshot ->
+      val persistedRecord =
+        persistedPair
+          ?.takeIf { (_, ts) -> ts >= timeSnapshot.todayStartMillis }
+          ?.let { (feeling, ts) -> CheckInRecord(feeling = feeling, timestampMillis = ts) }
+      when {
+        overrideRecord != null && persistedRecord != null ->
+          if (overrideRecord.timestampMillis >= persistedRecord.timestampMillis) overrideRecord
+          else persistedRecord
+        else -> overrideRecord ?: persistedRecord
+      }
     }
 
   private val baseDataFlow =
@@ -289,7 +373,7 @@ class PulseFlowViewModel(
       preferencesRepository.preferencesFlow,
       taskRepository.tasksFlow,
       taskRepository.focusSessionsFlow,
-      checkInOverride,
+      effectiveCheckInFlow,
       manualSetupSheetOpen,
     ) { prefs, tasks, sessions, checkIn, manualOpen ->
       latestSessionsFlow.value = sessions
@@ -309,6 +393,9 @@ class PulseFlowViewModel(
       val zoneId = runCatching { ZoneId.of(timeSnapshot.zoneId) }.getOrElse { ZoneId.systemDefault() }
       val profile = energyEngine.buildProfile(base.prefs, nowMillis = now, zoneId = zoneId)
       val currentBand = profile.getOrNull(currentSlot)?.band ?: EnergyBand.STABLE
+      val minutesOfDay = energyEngine.minutesOfDayFor(now, zoneId)
+      val isPreSleepWindDown = energyEngine.isInPreSleepWindDownWindow(minutesOfDay, base.prefs)
+      val isPostFocusRecovery = energyEngine.isInPostFocusRecoveryWindow(base.prefs, now)
       val rhythmSummary =
         rhythmSummaryHelper.summarize(
           profile = profile,
@@ -387,6 +474,21 @@ class PulseFlowViewModel(
           )
         }
 
+      fun Task.toUiModel(): TaskListItemUiModel =
+        TaskListItemUiModel(
+          task = this,
+          urgency = taskBoardManager.evaluateDeadlineUrgency(this, now),
+          isFitNow = !isCompleted && when (currentBand) {
+            EnergyBand.PEAK -> load == CognitiveLoad.DEEP
+            EnergyBand.STABLE -> load == CognitiveLoad.MEDIUM
+            EnergyBand.LOW -> load == CognitiveLoad.LIGHT || durationMinutes <= 25
+          },
+        )
+
+      val visibleTaskItems = visibleTasks.map { it.toUiModel() }
+      val fitNowFallbackItems = fitNowFallbackTasks.map { it.toUiModel() }
+      val recommendedTodayItems = recommendedToday.map { it.toUiModel() }
+
       PulseFlowUiState(
         isLoaded = true,
         formattedDate = SystemDateTimeFormatter.formatTodayVietnamese(now),
@@ -403,8 +505,11 @@ class PulseFlowViewModel(
         showAppearanceSettingsSheet = backupAppearance.showAppearanceSheet,
         allTasks = base.tasks,
         visibleTasks = visibleTasks,
+        visibleTaskItems = visibleTaskItems,
         fitNowFallbackTasks = fitNowFallbackTasks,
+        fitNowFallbackItems = fitNowFallbackItems,
         recommendedTodayTasks = recommendedToday,
+        recommendedTodayItems = recommendedTodayItems,
         distributionStats = distribution,
         taskFilter = controls.filter,
         taskSortOrder = controls.sortOrder,
@@ -412,7 +517,6 @@ class PulseFlowViewModel(
         editorState = controls.editor,
         taskPendingDelete = controls.pendingDelete,
         taskPendingQuickAction = controls.pendingQuickAction,
-        activeFocusSession = focusRecovery.focusSession,
         interruptedFocusSession = focusRecovery.interruptedFocus,
         recoveryCandidates = recoveryCandidates,
         showRecoverySheet = focusRecovery.showRecoverySheet,
@@ -420,11 +524,30 @@ class PulseFlowViewModel(
         pendingBackupImport = backupAppearance.pendingImport,
         backupErrorMessage = backupAppearance.errorMessage,
         backupFeedbackMessage = backupAppearance.feedbackMessage,
+        focusCompletionAlertsEnabled = backupAppearance.focusCompletionAlertsEnabled,
+        hasPromptedFocusNotificationPermission = backupAppearance.hasPromptedFocusNotificationPermission,
+        autoDndDuringFocus = backupAppearance.autoDndDuringFocus,
+        isPreSleepWindDown = isPreSleepWindDown,
+        isPostFocusRecovery = isPostFocusRecovery,
       )
     }.stateIn(
       scope = viewModelScope,
       started = SharingStarted.WhileSubscribed(5_000),
-      initialValue = PulseFlowUiState(isLoaded = false, nowMillis = timeProvider.nowMillis()),
+      initialValue = run {
+        val initialNow = timeProvider.nowMillis()
+        val initialZone = ZoneId.systemDefault()
+        val initialPrefs = UserPreferences()
+        val initialProfile = PulseEnergyEngine(AdaptiveRhythmLearner()).buildInitialProfile(initialPrefs)
+        val initialSlot = PulseEnergyEngine().currentSlotIndexFor(initialNow, initialZone)
+        val initialBand = initialProfile.getOrNull(initialSlot)?.band ?: EnergyBand.STABLE
+        PulseFlowUiState(
+          isLoaded = false,
+          nowMillis = initialNow,
+          currentSlotIndex = initialSlot,
+          currentEnergyBand = initialBand,
+          energyProfile = initialProfile,
+        )
+      },
     )
 
   init {
@@ -439,6 +562,31 @@ class PulseFlowViewModel(
         val profile = energyEngine.buildProfile(prefs, nowMillis = timeProvider.nowMillis(), zoneId = zone)
         if (profile.isNotEmpty()) {
           taskRepository.resyncAllActiveReminders(profile)
+        }
+      }
+    }
+    viewModelScope.launch {
+      liveTimeSnapshotFlow
+        .map { Triple(it.currentSlotIndex, it.todayStartMillis, it.zoneId) }
+        .distinctUntilChanged()
+        .collect {
+          onTimeSlotOrDayChanged()
+        }
+    }
+    viewModelScope.launch {
+      liveTimeSnapshotFlow.collect { snapshot ->
+        val active = activeFocusFlow.value
+        if (active != null && !active.isPaused && !active.showOutcomePicker) {
+          val nextClock = computeClockState(active, snapshot.nowMillis)
+          if (focusTimerClockFlow.value != nextClock) {
+            focusTimerClockFlow.value = nextClock
+          }
+          if (active.timerMode == FocusTimerMode.COUNTDOWN && nextClock.remainingSeconds == 0) {
+            val synced = syncFocusStateWithClock(active, snapshot.nowMillis)
+            activeFocusFlow.value = synced
+            timerTickerJob?.cancel()
+            handleCountdownCompletionTransition(synced)
+          }
         }
       }
     }
@@ -462,9 +610,10 @@ class PulseFlowViewModel(
       combine(
         preferencesRepository.activeFocusSnapshotFlow,
         taskRepository.tasksFlow,
-      ) { snapshot, tasks ->
-        snapshot to tasks
-      }.collect { (snapshot, tasks) ->
+        pendingOpenActiveFocusFlow,
+      ) { snapshot, tasks, pendingOpen ->
+        Triple(snapshot, tasks, pendingOpen)
+      }.collect { (snapshot, tasks, pendingOpen) ->
         val currentRecovery = interruptedFocusFlow.value
         if (currentRecovery != null) {
           val stillValid = tasks.firstOrNull { it.id == currentRecovery.task.id && !it.isCompleted }
@@ -475,20 +624,102 @@ class PulseFlowViewModel(
             interruptedFocusFlow.value = currentRecovery.copy(task = stillValid)
           }
         }
+
+        if (snapshot != null) {
+          localSyncRevision = maxOf(localSyncRevision, snapshot.syncRevision)
+        }
+
         if (!hasCheckedInterruptedSnapshot) {
           hasCheckedInterruptedSnapshot = true
           if (snapshot != null && activeFocusFlow.value == null) {
             val task = tasks.firstOrNull { it.id == snapshot.taskId && !it.isCompleted }
             if (task != null) {
-              interruptedFocusFlow.value =
+              val nowWall = timeProvider.nowMillis()
+              val nowRealtime = elapsedRealtimeProvider()
+              val recovery =
+                FocusSessionSnapshotSerializer.reconstructRecovery(
+                  snapshot = snapshot,
+                  task = task,
+                  nowMillis = nowWall,
+                  nowElapsedRealtimeMillis = nowRealtime,
+                )
+              if (pendingOpen) {
+                pendingOpenActiveFocusFlow.value = false
+                restoreActiveFocusPreservingState(snapshot = snapshot, task = task, recovery = recovery)
+              } else {
+                interruptedFocusFlow.value = recovery
+                if (recovery.expiredWhileAway &&
+                  snapshot.timerMode == FocusTimerMode.COUNTDOWN.name &&
+                  !snapshot.completionNotified
+                ) {
+                  val alertsEnabled = preferencesRepository.focusCompletionAlertsEnabledFlow.first()
+                  localSyncRevision = maxOf(localSyncRevision, snapshot.syncRevision) + 1L
+                  preferencesRepository.saveActiveFocusSnapshot(
+                    snapshot.copy(
+                      isPaused = true,
+                      accumulatedElapsedMillis = recovery.accumulatedElapsedMillis,
+                      activeSegmentStartedAtMillis = null,
+                      activeSegmentElapsedRealtimeMillis = null,
+                      showOutcomePicker = true,
+                      completionNotified = true,
+                      syncRevision = localSyncRevision,
+                    )
+                  )
+                  focusCompletionAlertController.stopLiveTimerService()
+                  if (alertsEnabled) {
+                    focusCompletionAlertController.notifyCountdownCompletedNow(
+                      taskTitle = task.title,
+                      plannedMinutes = snapshot.plannedMinutes,
+                    )
+                  }
+                } else if (!snapshot.showOutcomePicker) {
+                  focusCompletionAlertController.syncLiveTimerService(snapshot, task.title)
+                }
+              }
+            } else {
+              pendingOpenActiveFocusFlow.value = false
+              focusCompletionAlertController.stopLiveTimerService()
+              preferencesRepository.clearActiveFocusSnapshot()
+            }
+          } else {
+            pendingOpenActiveFocusFlow.value = false
+          }
+        } else {
+          val active = activeFocusFlow.value
+          if (snapshot != null) {
+            hasObservedPersistedActiveSnapshot = true
+            val task = tasks.firstOrNull { it.id == snapshot.taskId && !it.isCompleted }
+            if (task == null) {
+              if (active != null && active.task.id == snapshot.taskId) {
+                timerTickerJob?.cancel()
+                activeFocusFlow.value = null
+                focusTimerClockFlow.value = FocusTimerClockState()
+              }
+              interruptedFocusFlow.value = null
+              focusCompletionAlertController.cancelCountdownCompletion()
+              focusCompletionAlertController.stopLiveTimerService()
+              preferencesRepository.clearActiveFocusSnapshot()
+            } else if (pendingOpen && active == null) {
+              pendingOpenActiveFocusFlow.value = false
+              val recovery =
                 FocusSessionSnapshotSerializer.reconstructRecovery(
                   snapshot = snapshot,
                   task = task,
                   nowMillis = timeProvider.nowMillis(),
+                  nowElapsedRealtimeMillis = elapsedRealtimeProvider(),
                 )
-            } else {
-              preferencesRepository.clearActiveFocusSnapshot()
+              restoreActiveFocusPreservingState(snapshot = snapshot, task = task, recovery = recovery)
+            } else if (active != null && snapshot.taskId == active.task.id) {
+              applyExternalSnapshotIfChanged(snapshot = snapshot, task = task, current = active)
             }
+          } else if (active != null && hasObservedPersistedActiveSnapshot) {
+            // Persisted snapshot was cleared externally (e.g., user tapped "Hoàn thành" in notification).
+            hasObservedPersistedActiveSnapshot = false
+            timerTickerJob?.cancel()
+            activeFocusFlow.value = null
+            focusTimerClockFlow.value = FocusTimerClockState()
+            focusCompletionAlertController.cancelCountdownCompletion()
+            focusCompletionAlertController.stopLiveTimerService()
           }
         }
       }
@@ -504,6 +735,7 @@ class PulseFlowViewModel(
       activeFocusFlow.value = synced
       if (synced.showOutcomePicker) {
         timerTickerJob?.cancel()
+        handleCountdownCompletionTransition(synced)
       } else {
         startTickerLoop()
       }
@@ -514,6 +746,7 @@ class PulseFlowViewModel(
         taskRepository.resyncAllActiveReminders(profile)
       }
     }
+    onTimeSlotOrDayChanged()
   }
 
   fun submitQuickSetup(
@@ -612,15 +845,28 @@ class PulseFlowViewModel(
     }
   }
 
-  fun setSurfaceStyle(surfaceStyle: SurfaceStylePreference) {
-    viewModelScope.launch {
-      preferencesRepository.setSurfaceStyle(surfaceStyle)
-    }
-  }
-
   fun setReduceMotion(reduceMotion: Boolean) {
     viewModelScope.launch {
       preferencesRepository.setReduceMotion(reduceMotion)
+    }
+  }
+
+  fun setFocusCompletionAlertsEnabled(enabled: Boolean) {
+    latestFocusAlertsEnabled = enabled
+    viewModelScope.launch {
+      preferencesRepository.setFocusCompletionAlertsEnabled(enabled)
+      val active = activeFocusFlow.value
+      if (!enabled) {
+        focusCompletionAlertController.cancelCountdownCompletion()
+      } else if (active != null) {
+        syncScheduledCompletionAlarm(active)
+      }
+    }
+  }
+
+  fun markFocusNotificationPermissionPrompted() {
+    viewModelScope.launch {
+      preferencesRepository.markFocusNotificationPermissionPrompted()
     }
   }
 
@@ -637,6 +883,10 @@ class PulseFlowViewModel(
       )
     checkInOverride.value = CheckInRecord(feeling = feeling, timestampMillis = snapshot.nowMillis)
     viewModelScope.launch {
+      preferencesRepository.saveLastCheckInFeeling(
+        feeling = feeling,
+        timestampMillis = snapshot.nowMillis,
+      )
       preferencesRepository.recordCheckInLearning(
         updatedDeltas = updatedDeltas,
         timestampMillis = snapshot.nowMillis,
@@ -831,7 +1081,116 @@ class PulseFlowViewModel(
     }
   }
 
-  // --- Focus Session Timer (wall-clock system timestamps) ---
+  // --- Focus Session Timer (wall-clock + monotonic elapsedRealtime timestamps) ---
+  fun openActiveFocusFromNotification() {
+    if (activeFocusFlow.value != null) return
+    val recovery = interruptedFocusFlow.value
+    if (recovery != null) {
+      viewModelScope.launch {
+        val snapshot = preferencesRepository.activeFocusSnapshotFlow.first()
+        if (snapshot != null && snapshot.taskId == recovery.task.id) {
+          restoreActiveFocusPreservingState(snapshot = snapshot, task = recovery.task, recovery = recovery)
+        } else {
+          resumeInterruptedFocusSession()
+        }
+      }
+    } else {
+      pendingOpenActiveFocusFlow.value = true
+    }
+  }
+
+  private fun restoreActiveFocusPreservingState(
+    snapshot: PersistedFocusSessionSnapshot,
+    task: TaskItem,
+    recovery: InterruptedFocusRecovery,
+  ) {
+    interruptedFocusFlow.value = null
+    val isExpiredOrOutcome = snapshot.showOutcomePicker || recovery.expiredWhileAway
+    val isPausedState = snapshot.isPaused || isExpiredOrOutcome
+    val restored =
+      ActiveFocusSessionState(
+        task = task,
+        suggestedMinutes = recovery.suggestedMinutes,
+        plannedMinutes = recovery.plannedMinutes,
+        remainingSeconds = recovery.remainingSeconds,
+        elapsedSeconds = recovery.elapsedSeconds,
+        timerMode = recovery.timerMode,
+        isPaused = isPausedState,
+        startedAtMillis = recovery.startedAtMillis,
+        accumulatedElapsedMillis =
+          if (isPausedState) recovery.accumulatedElapsedMillis else snapshot.accumulatedElapsedMillis,
+        activeSegmentStartedAtMillis =
+          if (isPausedState) null else snapshot.activeSegmentStartedAtMillis,
+        activeSegmentElapsedRealtimeMillis =
+          if (isPausedState) null else snapshot.activeSegmentElapsedRealtimeMillis,
+        energyBandAtStart = recovery.energyBandAtStart,
+        showOutcomePicker = isExpiredOrOutcome,
+      )
+    hasObservedPersistedActiveSnapshot = true
+    activeFocusFlow.value = restored
+    focusTimerClockFlow.value = FocusTimerClockState(restored.remainingSeconds, restored.elapsedSeconds)
+    if (!restored.isPaused && !restored.showOutcomePicker) {
+      startTickerLoop()
+      syncScheduledCompletionAlarm(restored)
+    } else if (restored.showOutcomePicker) {
+      focusCompletionAlertController.stopLiveTimerService()
+    }
+  }
+
+  private fun applyExternalSnapshotIfChanged(
+    snapshot: PersistedFocusSessionSnapshot,
+    task: TaskItem,
+    current: ActiveFocusSessionState,
+  ) {
+    val externalMode = FocusTimerMode.valueOf(snapshot.timerMode)
+    val changedExternally =
+      snapshot.syncRevision > localSyncRevision ||
+        snapshot.isPaused != current.isPaused ||
+        snapshot.showOutcomePicker != current.showOutcomePicker ||
+        externalMode != current.timerMode ||
+        snapshot.plannedMinutes != current.plannedMinutes ||
+        snapshot.accumulatedElapsedMillis != current.accumulatedElapsedMillis ||
+        snapshot.activeSegmentStartedAtMillis != current.activeSegmentStartedAtMillis
+
+    if (!changedExternally) return
+
+    localSyncRevision = maxOf(localSyncRevision, snapshot.syncRevision)
+    val nowWall = timeProvider.nowMillis()
+    val nowRealtime = elapsedRealtimeProvider()
+    val recovery =
+      FocusSessionSnapshotSerializer.reconstructRecovery(
+        snapshot = snapshot,
+        task = task,
+        nowMillis = nowWall,
+        nowElapsedRealtimeMillis = nowRealtime,
+      )
+    val nextState =
+      current.copy(
+        task = task,
+        plannedMinutes = snapshot.plannedMinutes,
+        remainingSeconds = recovery.remainingSeconds,
+        elapsedSeconds = recovery.elapsedSeconds,
+        timerMode = externalMode,
+        isPaused = snapshot.isPaused || snapshot.showOutcomePicker,
+        accumulatedElapsedMillis = snapshot.accumulatedElapsedMillis,
+        activeSegmentStartedAtMillis = snapshot.activeSegmentStartedAtMillis,
+        activeSegmentElapsedRealtimeMillis = snapshot.activeSegmentElapsedRealtimeMillis,
+        showOutcomePicker = snapshot.showOutcomePicker,
+      )
+    activeFocusFlow.value = nextState
+    focusTimerClockFlow.value = FocusTimerClockState(nextState.remainingSeconds, nextState.elapsedSeconds)
+    if (nextState.isPaused || nextState.showOutcomePicker) {
+      timerTickerJob?.cancel()
+      focusCompletionAlertController.cancelCountdownCompletion()
+      if (nextState.showOutcomePicker) {
+        focusCompletionAlertController.stopLiveTimerService()
+      }
+    } else {
+      syncScheduledCompletionAlarm(nextState)
+      startTickerLoop()
+    }
+  }
+
   fun requestFocusSessionById(taskId: String) {
     val immediate = uiState.value.allTasks.firstOrNull { it.id == taskId && !it.isCompleted }
     if (immediate != null) {
@@ -844,6 +1203,7 @@ class PulseFlowViewModel(
 
   fun startFocusSession(task: TaskItem) {
     val now = timeProvider.nowMillis()
+    val nowRealtime = elapsedRealtimeProvider()
     val suggested = focusSessionLogic.suggestedDurationMinutes(task)
     val band = uiState.value.currentEnergyBand
     val newState =
@@ -858,18 +1218,23 @@ class PulseFlowViewModel(
         startedAtMillis = now,
         accumulatedElapsedMillis = 0L,
         activeSegmentStartedAtMillis = now,
+        activeSegmentElapsedRealtimeMillis = nowRealtime,
         energyBandAtStart = band,
         showOutcomePicker = false,
       )
+    hasObservedPersistedActiveSnapshot = false
     interruptedFocusFlow.value = null
     activeFocusFlow.value = newState
+    focusTimerClockFlow.value = FocusTimerClockState(newState.remainingSeconds, newState.elapsedSeconds)
     persistFocusSnapshot(newState)
+    syncScheduledCompletionAlarm(newState)
     startTickerLoop()
   }
 
   fun resumeInterruptedFocusSession() {
     val recovery = interruptedFocusFlow.value ?: return
     val now = timeProvider.nowMillis()
+    val nowRealtime = elapsedRealtimeProvider()
     interruptedFocusFlow.value = null
     val resumed =
       ActiveFocusSessionState(
@@ -883,11 +1248,15 @@ class PulseFlowViewModel(
         startedAtMillis = recovery.startedAtMillis,
         accumulatedElapsedMillis = recovery.accumulatedElapsedMillis,
         activeSegmentStartedAtMillis = if (recovery.expiredWhileAway) null else now,
+        activeSegmentElapsedRealtimeMillis = if (recovery.expiredWhileAway) null else nowRealtime,
         energyBandAtStart = recovery.energyBandAtStart,
         showOutcomePicker = recovery.expiredWhileAway,
       )
+    hasObservedPersistedActiveSnapshot = false
     activeFocusFlow.value = resumed
-    persistFocusSnapshot(resumed)
+    focusTimerClockFlow.value = FocusTimerClockState(resumed.remainingSeconds, resumed.elapsedSeconds)
+    persistFocusSnapshot(resumed, completionNotified = recovery.expiredWhileAway)
+    syncScheduledCompletionAlarm(resumed)
     if (!resumed.isPaused && !resumed.showOutcomePicker) {
       startTickerLoop()
     }
@@ -896,6 +1265,8 @@ class PulseFlowViewModel(
   fun completeInterruptedFocusSession() {
     val recovery = interruptedFocusFlow.value ?: return
     interruptedFocusFlow.value = null
+    focusCompletionAlertController.cancelCountdownCompletion()
+    focusCompletionAlertController.stopLiveTimerService()
     val completedPrompt =
       ActiveFocusSessionState(
         task = recovery.task,
@@ -908,15 +1279,22 @@ class PulseFlowViewModel(
         startedAtMillis = recovery.startedAtMillis,
         accumulatedElapsedMillis = recovery.accumulatedElapsedMillis,
         activeSegmentStartedAtMillis = null,
+        activeSegmentElapsedRealtimeMillis = null,
         energyBandAtStart = recovery.energyBandAtStart,
         showOutcomePicker = true,
       )
+    hasObservedPersistedActiveSnapshot = false
     activeFocusFlow.value = completedPrompt
-    persistFocusSnapshot(completedPrompt)
+    focusTimerClockFlow.value =
+      FocusTimerClockState(completedPrompt.remainingSeconds, completedPrompt.elapsedSeconds)
+    persistFocusSnapshot(completedPrompt, completionNotified = true)
   }
 
   fun discardInterruptedFocusSession() {
     interruptedFocusFlow.value = null
+    hasObservedPersistedActiveSnapshot = false
+    focusCompletionAlertController.cancelCountdownCompletion()
+    focusCompletionAlertController.stopLiveTimerService()
     viewModelScope.launch {
       preferencesRepository.clearActiveFocusSnapshot()
     }
@@ -926,6 +1304,7 @@ class PulseFlowViewModel(
     val current = activeFocusFlow.value ?: return
     if (current.showOutcomePicker || current.timerMode == mode) return
     val now = timeProvider.nowMillis()
+    val nowRealtime = elapsedRealtimeProvider()
     val synced = syncFocusStateWithClock(current, now)
     val nextState =
       when (mode) {
@@ -936,6 +1315,8 @@ class PulseFlowViewModel(
             isPaused = synced.isPaused,
             activeSegmentStartedAtMillis =
               if (!synced.isPaused) synced.activeSegmentStartedAtMillis ?: now else null,
+            activeSegmentElapsedRealtimeMillis =
+              if (!synced.isPaused) synced.activeSegmentElapsedRealtimeMillis ?: nowRealtime else null,
           )
         FocusTimerMode.COUNTDOWN -> {
           val remaining = (synced.plannedMinutes * 60 - synced.elapsedSeconds).coerceAtLeast(0)
@@ -946,6 +1327,7 @@ class PulseFlowViewModel(
               elapsedSeconds = 0,
               accumulatedElapsedMillis = 0L,
               activeSegmentStartedAtMillis = if (synced.isPaused) null else now,
+              activeSegmentElapsedRealtimeMillis = if (synced.isPaused) null else nowRealtime,
               startedAtMillis = now,
               showOutcomePicker = false,
             )
@@ -959,7 +1341,9 @@ class PulseFlowViewModel(
         }
       }
     activeFocusFlow.value = nextState
+    focusTimerClockFlow.value = FocusTimerClockState(nextState.remainingSeconds, nextState.elapsedSeconds)
     persistFocusSnapshot(nextState)
+    syncScheduledCompletionAlarm(nextState)
     if (!nextState.isPaused) {
       startTickerLoop()
     }
@@ -969,6 +1353,7 @@ class PulseFlowViewModel(
     val current = activeFocusFlow.value ?: return
     if (current.showOutcomePicker) return
     val now = timeProvider.nowMillis()
+    val nowRealtime = elapsedRealtimeProvider()
     val clamped = minutes.coerceIn(5, 180)
     val nextState =
       current.copy(
@@ -980,9 +1365,12 @@ class PulseFlowViewModel(
         startedAtMillis = now,
         accumulatedElapsedMillis = 0L,
         activeSegmentStartedAtMillis = now,
+        activeSegmentElapsedRealtimeMillis = nowRealtime,
       )
     activeFocusFlow.value = nextState
+    focusTimerClockFlow.value = FocusTimerClockState(nextState.remainingSeconds, nextState.elapsedSeconds)
     persistFocusSnapshot(nextState)
+    syncScheduledCompletionAlarm(nextState)
     startTickerLoop()
   }
 
@@ -990,6 +1378,7 @@ class PulseFlowViewModel(
     val current = activeFocusFlow.value ?: return
     if (current.showOutcomePicker) return
     val now = timeProvider.nowMillis()
+    val nowRealtime = elapsedRealtimeProvider()
     val nextState =
       if (!current.isPaused) {
         val synced = syncFocusStateWithClock(current, now)
@@ -1002,23 +1391,33 @@ class PulseFlowViewModel(
             isPaused = true,
             accumulatedElapsedMillis = totalElapsedMillis,
             activeSegmentStartedAtMillis = null,
+            activeSegmentElapsedRealtimeMillis = null,
           )
         }
       } else {
         current.copy(
           isPaused = false,
           activeSegmentStartedAtMillis = now,
+          activeSegmentElapsedRealtimeMillis = nowRealtime,
         )
       }
     activeFocusFlow.value = nextState
-    persistFocusSnapshot(nextState)
-    if (!nextState.isPaused && !nextState.showOutcomePicker) {
-      startTickerLoop()
+    focusTimerClockFlow.value = FocusTimerClockState(nextState.remainingSeconds, nextState.elapsedSeconds)
+    if (nextState.showOutcomePicker) {
+      handleCountdownCompletionTransition(nextState)
+    } else {
+      persistFocusSnapshot(nextState)
+      syncScheduledCompletionAlarm(nextState)
+      if (!nextState.isPaused) {
+        startTickerLoop()
+      }
     }
   }
 
   fun finishFocusSessionEarly() {
     timerTickerJob?.cancel()
+    focusCompletionAlertController.cancelCountdownCompletion()
+    focusCompletionAlertController.stopLiveTimerService()
     val current = activeFocusFlow.value ?: return
     val now = timeProvider.nowMillis()
     val totalElapsedMillis = computeElapsedMillis(current, now)
@@ -1033,18 +1432,24 @@ class PulseFlowViewModel(
       current.copy(
         accumulatedElapsedMillis = totalElapsedMillis,
         activeSegmentStartedAtMillis = null,
+        activeSegmentElapsedRealtimeMillis = null,
         elapsedSeconds = elapsedSecs,
         remainingSeconds = remainingSecs,
         isPaused = true,
         showOutcomePicker = true,
       )
     activeFocusFlow.value = nextState
-    persistFocusSnapshot(nextState)
+    focusTimerClockFlow.value = FocusTimerClockState(remainingSecs, elapsedSecs)
+    persistFocusSnapshot(nextState, completionNotified = true)
   }
 
   fun dismissFocusSession() {
     timerTickerJob?.cancel()
+    hasObservedPersistedActiveSnapshot = false
+    focusCompletionAlertController.cancelCountdownCompletion()
+    focusCompletionAlertController.stopLiveTimerService()
     activeFocusFlow.value = null
+    focusTimerClockFlow.value = FocusTimerClockState()
     viewModelScope.launch {
       preferencesRepository.clearActiveFocusSnapshot()
     }
@@ -1052,6 +1457,7 @@ class PulseFlowViewModel(
 
   fun submitFocusOutcome(outcome: SessionOutcome) {
     timerTickerJob?.cancel()
+    hasObservedPersistedActiveSnapshot = false
     val sessionState = activeFocusFlow.value ?: return
     val now = timeProvider.nowMillis()
     val totalElapsedMillis = computeElapsedMillis(sessionState, now)
@@ -1086,6 +1492,9 @@ class PulseFlowViewModel(
       )
 
     activeFocusFlow.value = null
+    focusTimerClockFlow.value = FocusTimerClockState()
+    focusCompletionAlertController.cancelCountdownCompletion()
+    focusCompletionAlertController.stopLiveTimerService()
     viewModelScope.launch {
       preferencesRepository.clearActiveFocusSnapshot()
       taskRepository.recordFocusSessionAndUpdateTask(
@@ -1097,6 +1506,12 @@ class PulseFlowViewModel(
         updatedDeltas = updatedDeltas,
         timestampMillis = endedAtMillis,
       )
+      if (sessionState.task.load == CognitiveLoad.DEEP && plannedMinutes >= 45) {
+        preferencesRepository.recordDeepFocusCompletion(
+          endedAtMillis = endedAtMillis,
+          durationMinutes = plannedMinutes,
+        )
+      }
       if (outcome == SessionOutcome.OVERLOADED) {
         recoveryTasksFlow.value = listOf(updatedTask)
         recoverySheetOpenFlow.value = true
@@ -1104,7 +1519,36 @@ class PulseFlowViewModel(
     }
   }
 
-  private fun persistFocusSnapshot(state: ActiveFocusSessionState) {
+  fun setAutoDndDuringFocus(enabled: Boolean) {
+    viewModelScope.launch {
+      preferencesRepository.setAutoDndDuringFocus(enabled)
+    }
+  }
+
+  fun startQuickFocusOrOpenActive() {
+    if (activeFocusFlow.value != null) {
+      return
+    }
+    val interrupted = interruptedFocusFlow.value
+    if (interrupted != null) {
+      resumeInterruptedFocusSession()
+      return
+    }
+    val state = uiState.value
+    val targetTask = state.recommendedTodayItems.firstOrNull()?.task
+      ?: state.visibleTaskItems.firstOrNull { !it.task.isCompleted }?.task
+    if (targetTask != null) {
+      startFocusSession(targetTask)
+    } else {
+      openCreateTask()
+    }
+  }
+
+  private fun persistFocusSnapshot(
+    state: ActiveFocusSessionState,
+    completionNotified: Boolean = false,
+  ) {
+    localSyncRevision += 1L
     val snapshot =
       PersistedFocusSessionSnapshot(
         taskId = state.task.id,
@@ -1117,16 +1561,61 @@ class PulseFlowViewModel(
         activeSegmentStartedAtMillis = state.activeSegmentStartedAtMillis,
         energyBandAtStart = state.energyBandAtStart.name,
         showOutcomePicker = state.showOutcomePicker,
+        completionNotified = completionNotified,
+        activeSegmentElapsedRealtimeMillis = state.activeSegmentElapsedRealtimeMillis,
+        syncRevision = localSyncRevision,
       )
+    if (state.showOutcomePicker) {
+      focusCompletionAlertController.stopLiveTimerService()
+    } else {
+      focusCompletionAlertController.syncLiveTimerService(snapshot, state.task.title)
+    }
     viewModelScope.launch {
       preferencesRepository.saveActiveFocusSnapshot(snapshot)
     }
   }
 
+  private fun syncScheduledCompletionAlarm(state: ActiveFocusSessionState) {
+    if (latestFocusAlertsEnabled &&
+      state.timerMode == FocusTimerMode.COUNTDOWN &&
+      !state.isPaused &&
+      !state.showOutcomePicker &&
+      state.remainingSeconds > 0
+    ) {
+      focusCompletionAlertController.scheduleCountdownCompletion(
+        remainingSeconds = state.remainingSeconds,
+        taskTitle = state.task.title,
+        plannedMinutes = state.plannedMinutes,
+      )
+    } else {
+      focusCompletionAlertController.cancelCountdownCompletion()
+    }
+  }
+
+  private fun handleCountdownCompletionTransition(completedState: ActiveFocusSessionState) {
+    persistFocusSnapshot(completedState, completionNotified = true)
+    focusCompletionAlertController.cancelCountdownCompletion()
+    focusCompletionAlertController.stopLiveTimerService()
+    if (completedState.timerMode == FocusTimerMode.COUNTDOWN && latestFocusAlertsEnabled) {
+      focusCompletionAlertController.notifyCountdownCompletedNow(
+        taskTitle = completedState.task.title,
+        plannedMinutes = completedState.plannedMinutes,
+      )
+    }
+  }
+
   private fun computeElapsedMillis(state: ActiveFocusSessionState, nowMillis: Long): Long {
     val activeDelta =
-      if (!state.isPaused && !state.showOutcomePicker && state.activeSegmentStartedAtMillis != null) {
-        (nowMillis - state.activeSegmentStartedAtMillis).coerceAtLeast(0L)
+      if (!state.isPaused && !state.showOutcomePicker) {
+        val segRealtime = state.activeSegmentElapsedRealtimeMillis
+        val nowRealtime = elapsedRealtimeProvider()
+        when {
+          segRealtime != null && nowRealtime != null && nowRealtime >= segRealtime ->
+            (nowRealtime - segRealtime).coerceAtLeast(0L)
+          state.activeSegmentStartedAtMillis != null ->
+            (nowMillis - state.activeSegmentStartedAtMillis).coerceAtLeast(0L)
+          else -> 0L
+        }
       } else {
         0L
       }
@@ -1161,6 +1650,26 @@ class PulseFlowViewModel(
     }
   }
 
+  private fun computeClockState(
+    state: ActiveFocusSessionState,
+    nowMillis: Long,
+  ): FocusTimerClockState {
+    val totalElapsedMillis = computeElapsedMillis(state, nowMillis)
+    val totalSeconds = (totalElapsedMillis / 1_000L).toInt()
+    if (state.timerMode == FocusTimerMode.STOPWATCH) {
+      return FocusTimerClockState(
+        remainingSeconds = state.remainingSeconds,
+        elapsedSeconds = totalSeconds,
+      )
+    }
+    val plannedSeconds = state.plannedMinutes * 60
+    val remaining = (plannedSeconds - totalSeconds).coerceAtLeast(0)
+    return FocusTimerClockState(
+      remainingSeconds = remaining,
+      elapsedSeconds = totalSeconds.coerceAtMost(plannedSeconds),
+    )
+  }
+
   private fun startTickerLoop() {
     timerTickerJob?.cancel()
     timerTickerJob =
@@ -1169,10 +1678,15 @@ class PulseFlowViewModel(
           delay(500L)
           val current = activeFocusFlow.value ?: break
           if (current.isPaused || current.showOutcomePicker) break
-          val next = syncFocusStateWithClock(current, timeProvider.nowMillis())
-          activeFocusFlow.value = next
-          if (next.showOutcomePicker) {
-            persistFocusSnapshot(next)
+          val now = timeProvider.nowMillis()
+          val nextClock = computeClockState(current, now)
+          if (focusTimerClockFlow.value != nextClock) {
+            focusTimerClockFlow.value = nextClock
+          }
+          if (current.timerMode == FocusTimerMode.COUNTDOWN && nextClock.remainingSeconds == 0) {
+            val completedState = syncFocusStateWithClock(current, now)
+            activeFocusFlow.value = completedState
+            handleCountdownCompletionTransition(completedState)
             break
           }
         }
@@ -1272,6 +1786,9 @@ class PulseFlowViewModel(
     val bundle = pendingBackupImportFlow.value ?: return
     pendingBackupImportFlow.value = null
     timerTickerJob?.cancel()
+    hasObservedPersistedActiveSnapshot = false
+    focusCompletionAlertController.cancelCountdownCompletion()
+    focusCompletionAlertController.stopLiveTimerService()
     activeFocusFlow.value = null
     interruptedFocusFlow.value = null
     checkInOverride.value = null
@@ -1317,11 +1834,15 @@ class PulseFlowViewModel(
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
+      val context = appContext.applicationContext
       return PulseFlowViewModel(
         preferencesRepository = preferencesRepository,
         taskRepository = taskRepository,
         timeProvider = timeProvider,
-        systemTimeFlow = observeSystemTimeChanges(appContext, timeProvider),
+        systemTimeFlow = observeSystemTimeChanges(context, timeProvider),
+        focusCompletionAlertController = WorkManagerFocusCompletionController(context),
+        onTimeSlotOrDayChanged = { PulseFlowWidgetUpdater.requestUpdate(context) },
+        elapsedRealtimeProvider = { SystemClock.elapsedRealtime() },
       ) as T
     }
   }

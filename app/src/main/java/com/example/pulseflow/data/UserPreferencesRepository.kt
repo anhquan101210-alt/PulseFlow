@@ -10,11 +10,12 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.pulseflow.widget.PulseFlowWidgetUpdater
+import com.pulseflow.core.data.EnergyRhythmDataSource
+import com.pulseflow.core.data.EnergyRhythmPreferencesRepository
 import com.pulseflow.core.model.BiologicalSex
+import com.pulseflow.core.model.CheckInFeeling
 import com.pulseflow.core.model.Chronotype
-import com.pulseflow.core.model.EnergyProfileSlot
 import com.pulseflow.core.model.UserPreferences
-import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -22,48 +23,11 @@ private val Context.pulseFlowDataStore: DataStore<Preferences> by preferencesDat
   name = "pulseflow_preferences"
 )
 
-class UserPreferencesRepository(private val context: Context) {
+class UserPreferencesRepository(private val context: Context) : EnergyRhythmDataSource {
 
-  val preferencesFlow: Flow<UserPreferences> =
-    context.pulseFlowDataStore.data.map { prefs ->
-      val wake = prefs[KEY_WAKE_MINUTES] ?: UserPreferences.DEFAULT_WAKE_MINUTES
-      val sleep = prefs[KEY_SLEEP_MINUTES] ?: UserPreferences.DEFAULT_SLEEP_MINUTES
-      val lowEnabled = prefs[KEY_LOW_WINDOW_ENABLED] ?: true
-      val lowStart =
-        if (lowEnabled) prefs[KEY_LOW_START_MINUTES] ?: UserPreferences.DEFAULT_LOW_START_MINUTES
-        else null
-      val lowEnd =
-        if (lowEnabled) prefs[KEY_LOW_END_MINUTES] ?: UserPreferences.DEFAULT_LOW_END_MINUTES
-        else null
-      val chronotype =
-        prefs[KEY_CHRONOTYPE]
-          ?.let { name -> Chronotype.entries.firstOrNull { it.name == name } }
-          ?: Chronotype.BALANCED
-      val ageYears =
-        prefs[KEY_AGE_YEARS]?.takeIf {
-          it in UserPreferences.MIN_AGE_YEARS..UserPreferences.MAX_AGE_YEARS
-        }
-      val biologicalSex =
-        prefs[KEY_BIOLOGICAL_SEX]
-          ?.let { name -> BiologicalSex.entries.firstOrNull { it.name == name } }
-          ?: BiologicalSex.UNSPECIFIED
-      val observedDeltas = parseDeltas(prefs[KEY_OBSERVED_DELTAS])
+  private val rhythmRepository = EnergyRhythmPreferencesRepository(context.pulseFlowDataStore)
 
-      UserPreferences(
-        wakeMinutesFromMidnight = wake,
-        sleepMinutesFromMidnight = sleep,
-        lowEnergyStartMinutes = lowStart,
-        lowEnergyEndMinutes = lowEnd,
-        hasCompletedOnboarding = prefs[KEY_ONBOARDING_DONE] ?: false,
-        chronotype = chronotype,
-        ageYears = ageYears,
-        biologicalSex = biologicalSex,
-        observedSlotDelta = observedDeltas,
-        checkInSampleCount = prefs[KEY_CHECKIN_COUNT] ?: 0,
-        focusSampleCount = prefs[KEY_FOCUS_SAMPLE_COUNT] ?: 0,
-        lastObservedTimestampMillis = prefs[KEY_LAST_OBSERVED_MS],
-      )
-    }
+  override val preferencesFlow: Flow<UserPreferences> = rhythmRepository.preferencesFlow
 
   val activeFocusSnapshotFlow: Flow<PersistedFocusSessionSnapshot?> =
     context.pulseFlowDataStore.data.map { prefs ->
@@ -76,29 +40,52 @@ class UserPreferencesRepository(private val context: Context) {
         themeMode = ThemeModePreference.fromStorageName(prefs[KEY_THEME_MODE]),
         accentPalette = AccentPalettePreference.fromStorageName(prefs[KEY_ACCENT_PALETTE]),
         displayDensity = DisplayDensityPreference.fromStorageName(prefs[KEY_DISPLAY_DENSITY]),
-        surfaceStyle = SurfaceStylePreference.fromStorageName(prefs[KEY_SURFACE_STYLE]),
         reduceMotion = prefs[KEY_REDUCE_MOTION] ?: false,
       )
     }
 
-  suspend fun saveSetup(
+  val focusCompletionAlertsEnabledFlow: Flow<Boolean> =
+    context.pulseFlowDataStore.data.map { prefs ->
+      prefs[KEY_FOCUS_COMPLETION_ALERTS] ?: true
+    }
+
+  val focusNotificationPermissionPromptedFlow: Flow<Boolean> =
+    context.pulseFlowDataStore.data.map { prefs ->
+      prefs[KEY_FOCUS_NOTIFICATION_PERMISSION_PROMPTED] ?: false
+    }
+
+  val autoDndDuringFocusFlow: Flow<Boolean> =
+    context.pulseFlowDataStore.data.map { prefs ->
+      prefs[KEY_AUTO_DND_DURING_FOCUS] ?: false
+    }
+
+  val savedPreviousDndFilterFlow: Flow<Int?> =
+    context.pulseFlowDataStore.data.map { prefs ->
+      prefs[KEY_SAVED_PREVIOUS_DND_FILTER]
+    }
+
+  val lastCheckInFlow: Flow<Pair<CheckInFeeling, Long>?> =
+    context.pulseFlowDataStore.data.map { prefs ->
+      val rawFeeling = prefs[KEY_LAST_CHECKIN_FEELING] ?: return@map null
+      val feeling = CheckInFeeling.entries.firstOrNull { it.name == rawFeeling } ?: return@map null
+      val timestamp = prefs[KEY_LAST_CHECKIN_TIMESTAMP] ?: 0L
+      feeling to timestamp
+    }
+
+  override suspend fun saveSetup(
     wakeMinutesFromMidnight: Int,
     sleepMinutesFromMidnight: Int,
     includePostLunchLowWindow: Boolean,
   ) {
-    saveRhythmProfile(
+    rhythmRepository.saveSetup(
       wakeMinutesFromMidnight = wakeMinutesFromMidnight,
       sleepMinutesFromMidnight = sleepMinutesFromMidnight,
       includePostLunchLowWindow = includePostLunchLowWindow,
-      lowEnergyStartMinutes = UserPreferences.DEFAULT_LOW_START_MINUTES,
-      lowEnergyDurationMinutes = UserPreferences.DEFAULT_LOW_DURATION_MINUTES,
-      chronotype = Chronotype.BALANCED,
-      ageYears = null,
-      biologicalSex = BiologicalSex.UNSPECIFIED,
     )
+    PulseFlowWidgetUpdater.requestUpdate(context)
   }
 
-  suspend fun saveRhythmProfile(
+  override suspend fun saveRhythmProfile(
     wakeMinutesFromMidnight: Int,
     sleepMinutesFromMidnight: Int,
     includePostLunchLowWindow: Boolean,
@@ -108,59 +95,48 @@ class UserPreferencesRepository(private val context: Context) {
     ageYears: Int?,
     biologicalSex: BiologicalSex,
   ) {
-    val clampedStart = lowEnergyStartMinutes.coerceIn(0, UserPreferences.MINUTES_PER_DAY - 30)
-    val clampedDuration = lowEnergyDurationMinutes.coerceIn(30, 240)
-    val computedEnd = UserPreferences.computeLowWindowEnd(clampedStart, clampedDuration)
-
-    context.pulseFlowDataStore.edit { prefs ->
-      prefs[KEY_WAKE_MINUTES] = wakeMinutesFromMidnight.coerceIn(0, UserPreferences.MINUTES_PER_DAY - 30)
-      prefs[KEY_SLEEP_MINUTES] = sleepMinutesFromMidnight.coerceIn(0, UserPreferences.MINUTES_PER_DAY - 30)
-      prefs[KEY_LOW_WINDOW_ENABLED] = includePostLunchLowWindow
-      prefs[KEY_LOW_START_MINUTES] = clampedStart
-      prefs[KEY_LOW_END_MINUTES] = computedEnd
-      prefs[KEY_CHRONOTYPE] = chronotype.name
-      if (ageYears != null && ageYears in UserPreferences.MIN_AGE_YEARS..UserPreferences.MAX_AGE_YEARS) {
-        prefs[KEY_AGE_YEARS] = ageYears
-      } else {
-        prefs.remove(KEY_AGE_YEARS)
-      }
-      prefs[KEY_BIOLOGICAL_SEX] = biologicalSex.name
-      prefs[KEY_ONBOARDING_DONE] = true
-    }
+    rhythmRepository.saveRhythmProfile(
+      wakeMinutesFromMidnight = wakeMinutesFromMidnight,
+      sleepMinutesFromMidnight = sleepMinutesFromMidnight,
+      includePostLunchLowWindow = includePostLunchLowWindow,
+      lowEnergyStartMinutes = lowEnergyStartMinutes,
+      lowEnergyDurationMinutes = lowEnergyDurationMinutes,
+      chronotype = chronotype,
+      ageYears = ageYears,
+      biologicalSex = biologicalSex,
+    )
     PulseFlowWidgetUpdater.requestUpdate(context)
   }
 
-  suspend fun recordCheckInLearning(
+  override suspend fun recordCheckInLearning(
     updatedDeltas: List<Float>,
     timestampMillis: Long,
   ) {
-    context.pulseFlowDataStore.edit { prefs ->
-      prefs[KEY_OBSERVED_DELTAS] = serializeDeltas(updatedDeltas)
-      prefs[KEY_CHECKIN_COUNT] = (prefs[KEY_CHECKIN_COUNT] ?: 0) + 1
-      prefs[KEY_LAST_OBSERVED_MS] = timestampMillis
-    }
+    rhythmRepository.recordCheckInLearning(updatedDeltas, timestampMillis)
     PulseFlowWidgetUpdater.requestUpdate(context)
   }
 
-  suspend fun recordFocusLearning(
+  override suspend fun recordFocusLearning(
     updatedDeltas: List<Float>,
     timestampMillis: Long,
   ) {
-    context.pulseFlowDataStore.edit { prefs ->
-      prefs[KEY_OBSERVED_DELTAS] = serializeDeltas(updatedDeltas)
-      prefs[KEY_FOCUS_SAMPLE_COUNT] = (prefs[KEY_FOCUS_SAMPLE_COUNT] ?: 0) + 1
-      prefs[KEY_LAST_OBSERVED_MS] = timestampMillis
-    }
+    rhythmRepository.recordFocusLearning(updatedDeltas, timestampMillis)
     PulseFlowWidgetUpdater.requestUpdate(context)
   }
 
-  suspend fun resetLearnedDeltas() {
-    context.pulseFlowDataStore.edit { prefs ->
-      prefs.remove(KEY_OBSERVED_DELTAS)
-      prefs[KEY_CHECKIN_COUNT] = 0
-      prefs[KEY_FOCUS_SAMPLE_COUNT] = 0
-      prefs.remove(KEY_LAST_OBSERVED_MS)
-    }
+  override suspend fun recordDeepFocusCompletion(
+    durationMinutes: Int,
+    endedAtMillis: Long,
+  ) {
+    rhythmRepository.recordDeepFocusCompletion(
+      durationMinutes = durationMinutes,
+      endedAtMillis = endedAtMillis,
+    )
+    PulseFlowWidgetUpdater.requestUpdate(context)
+  }
+
+  override suspend fun resetLearnedDeltas() {
+    rhythmRepository.resetLearnedDeltas()
     PulseFlowWidgetUpdater.requestUpdate(context)
   }
 
@@ -176,16 +152,25 @@ class UserPreferencesRepository(private val context: Context) {
     }
   }
 
+  suspend fun saveLastCheckInFeeling(feeling: CheckInFeeling, timestampMillis: Long) {
+    context.pulseFlowDataStore.edit { prefs ->
+      prefs[KEY_LAST_CHECKIN_FEELING] = feeling.name
+      prefs[KEY_LAST_CHECKIN_TIMESTAMP] = timestampMillis
+    }
+  }
+
   suspend fun setThemeMode(themeMode: ThemeModePreference) {
     context.pulseFlowDataStore.edit { prefs ->
       prefs[KEY_THEME_MODE] = themeMode.name
     }
+    PulseFlowWidgetUpdater.requestUpdate(context)
   }
 
   suspend fun setAccentPalette(accentPalette: AccentPalettePreference) {
     context.pulseFlowDataStore.edit { prefs ->
       prefs[KEY_ACCENT_PALETTE] = accentPalette.name
     }
+    PulseFlowWidgetUpdater.requestUpdate(context)
   }
 
   suspend fun setDisplayDensity(displayDensity: DisplayDensityPreference) {
@@ -200,89 +185,51 @@ class UserPreferencesRepository(private val context: Context) {
     }
   }
 
-  suspend fun setSurfaceStyle(surfaceStyle: SurfaceStylePreference) {
+  suspend fun setFocusCompletionAlertsEnabled(enabled: Boolean) {
     context.pulseFlowDataStore.edit { prefs ->
-      prefs[KEY_SURFACE_STYLE] = surfaceStyle.name
+      prefs[KEY_FOCUS_COMPLETION_ALERTS] = enabled
     }
   }
 
-  suspend fun restorePreferences(preferences: UserPreferences) {
+  suspend fun markFocusNotificationPermissionPrompted() {
     context.pulseFlowDataStore.edit { prefs ->
-      prefs[KEY_WAKE_MINUTES] =
-        preferences.wakeMinutesFromMidnight.coerceIn(0, UserPreferences.MINUTES_PER_DAY - 30)
-      prefs[KEY_SLEEP_MINUTES] =
-        preferences.sleepMinutesFromMidnight.coerceIn(0, UserPreferences.MINUTES_PER_DAY - 30)
-      val lowStart = preferences.lowEnergyStartMinutes
-      val lowEnd = preferences.lowEnergyEndMinutes
-      if (lowStart != null && lowEnd != null) {
-        prefs[KEY_LOW_WINDOW_ENABLED] = true
-        prefs[KEY_LOW_START_MINUTES] = lowStart.coerceIn(0, UserPreferences.MINUTES_PER_DAY - 30)
-        prefs[KEY_LOW_END_MINUTES] = lowEnd.coerceIn(0, UserPreferences.MINUTES_PER_DAY - 1)
-      } else {
-        prefs[KEY_LOW_WINDOW_ENABLED] = false
-        prefs.remove(KEY_LOW_START_MINUTES)
-        prefs.remove(KEY_LOW_END_MINUTES)
-      }
-      prefs[KEY_ONBOARDING_DONE] = preferences.hasCompletedOnboarding
-      prefs[KEY_CHRONOTYPE] = preferences.chronotype.name
-      val age = preferences.ageYears
-      if (age != null && age in UserPreferences.MIN_AGE_YEARS..UserPreferences.MAX_AGE_YEARS) {
-        prefs[KEY_AGE_YEARS] = age
-      } else {
-        prefs.remove(KEY_AGE_YEARS)
-      }
-      prefs[KEY_BIOLOGICAL_SEX] = preferences.biologicalSex.name
-      prefs[KEY_OBSERVED_DELTAS] = serializeDeltas(preferences.observedSlotDelta)
-      prefs[KEY_CHECKIN_COUNT] = preferences.checkInSampleCount.coerceAtLeast(0)
-      prefs[KEY_FOCUS_SAMPLE_COUNT] = preferences.focusSampleCount.coerceAtLeast(0)
-      val lastObs = preferences.lastObservedTimestampMillis
-      if (lastObs != null && lastObs > 0L) {
-        prefs[KEY_LAST_OBSERVED_MS] = lastObs
-      } else {
-        prefs.remove(KEY_LAST_OBSERVED_MS)
-      }
-      prefs.remove(KEY_ACTIVE_FOCUS_SNAPSHOT)
+      prefs[KEY_FOCUS_NOTIFICATION_PERMISSION_PROMPTED] = true
     }
+  }
+
+  suspend fun setAutoDndDuringFocus(enabled: Boolean) {
+    context.pulseFlowDataStore.edit { prefs ->
+      prefs[KEY_AUTO_DND_DURING_FOCUS] = enabled
+    }
+  }
+
+  suspend fun setSavedPreviousDndFilter(filter: Int?) {
+    context.pulseFlowDataStore.edit { prefs ->
+      if (filter != null) {
+        prefs[KEY_SAVED_PREVIOUS_DND_FILTER] = filter
+      } else {
+        prefs.remove(KEY_SAVED_PREVIOUS_DND_FILTER)
+      }
+    }
+  }
+
+  override suspend fun restorePreferences(preferences: UserPreferences) {
+    rhythmRepository.restorePreferences(preferences)
+    clearActiveFocusSnapshot()
     PulseFlowWidgetUpdater.requestUpdate(context)
   }
 
-  private fun serializeDeltas(deltas: List<Float>): String =
-    List(EnergyProfileSlot.SLOTS_PER_DAY) { idx ->
-      val v =
-        deltas.getOrElse(idx) { 0f }
-          .coerceIn(-EnergyProfileSlot.MAX_LEARNED_DELTA, EnergyProfileSlot.MAX_LEARNED_DELTA)
-      String.format(Locale.US, "%.4f", v)
-    }.joinToString(separator = ",")
-
-  private fun parseDeltas(raw: String?): List<Float> {
-    if (raw.isNullOrBlank()) return UserPreferences.emptyObservedDeltas()
-    val parts = raw.split(',')
-    return List(EnergyProfileSlot.SLOTS_PER_DAY) { idx ->
-      parts.getOrNull(idx)?.toFloatOrNull()
-        ?.coerceIn(-EnergyProfileSlot.MAX_LEARNED_DELTA, EnergyProfileSlot.MAX_LEARNED_DELTA)
-        ?: 0f
-    }
-  }
-
   private companion object {
-    val KEY_WAKE_MINUTES = intPreferencesKey("wake_minutes")
-    val KEY_SLEEP_MINUTES = intPreferencesKey("sleep_minutes")
-    val KEY_LOW_WINDOW_ENABLED = booleanPreferencesKey("low_window_enabled")
-    val KEY_LOW_START_MINUTES = intPreferencesKey("low_start_minutes")
-    val KEY_LOW_END_MINUTES = intPreferencesKey("low_end_minutes")
-    val KEY_ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
-    val KEY_CHRONOTYPE = stringPreferencesKey("chronotype")
-    val KEY_AGE_YEARS = intPreferencesKey("age_years")
-    val KEY_BIOLOGICAL_SEX = stringPreferencesKey("biological_sex")
-    val KEY_OBSERVED_DELTAS = stringPreferencesKey("observed_slot_deltas")
-    val KEY_CHECKIN_COUNT = intPreferencesKey("checkin_sample_count")
-    val KEY_FOCUS_SAMPLE_COUNT = intPreferencesKey("focus_sample_count")
-    val KEY_LAST_OBSERVED_MS = longPreferencesKey("last_observed_timestamp_ms")
     val KEY_ACTIVE_FOCUS_SNAPSHOT = stringPreferencesKey("active_focus_session_snapshot")
     val KEY_THEME_MODE = stringPreferencesKey("appearance_theme_mode")
     val KEY_ACCENT_PALETTE = stringPreferencesKey("appearance_accent_palette")
     val KEY_DISPLAY_DENSITY = stringPreferencesKey("appearance_display_density")
-    val KEY_SURFACE_STYLE = stringPreferencesKey("appearance_surface_style")
     val KEY_REDUCE_MOTION = booleanPreferencesKey("appearance_reduce_motion")
+    val KEY_FOCUS_COMPLETION_ALERTS = booleanPreferencesKey("focus_completion_alerts_enabled")
+    val KEY_FOCUS_NOTIFICATION_PERMISSION_PROMPTED = booleanPreferencesKey("focus_notification_permission_prompted")
+    val KEY_AUTO_DND_DURING_FOCUS = booleanPreferencesKey("auto_dnd_during_focus")
+    val KEY_SAVED_PREVIOUS_DND_FILTER = intPreferencesKey("saved_previous_dnd_filter")
+    val KEY_LAST_CHECKIN_FEELING = stringPreferencesKey("last_checkin_feeling")
+    val KEY_LAST_CHECKIN_TIMESTAMP = longPreferencesKey("last_checkin_timestamp")
   }
 }
